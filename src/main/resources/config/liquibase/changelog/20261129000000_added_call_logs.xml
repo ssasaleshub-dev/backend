@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261129000000-1" author="salescrm">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="call_log"/>
+            </not>
+        </preConditions>
+        <createTable tableName="call_log">
+            <column name="id" type="bigint" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="lead_id" type="bigint">
+                <constraints nullable="true"/>
+            </column>
+            <column name="customer_id" type="bigint">
+                <constraints nullable="true"/>
+            </column>
+            <column name="phone_number" type="varchar(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="direction" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="varchar(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="duration_seconds" type="integer" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="started_at" type="${datetimeType}">
+                <constraints nullable="true"/>
+            </column>
+            <column name="ended_at" type="${datetimeType}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="recording_url" type="varchar(1000)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="recording_key" type="varchar(500)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="recording_file_name" type="varchar(255)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="recording_size" type="bigint">
+                <constraints nullable="true"/>
+            </column>
+            <column name="notes" type="${clobType}">
+                <constraints nullable="true"/>
+            </column>
+            <column name="agent_login" type="varchar(100)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="agent_name" type="varchar(255)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="device_call_id" type="varchar(150)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="created_at" type="${datetimeType}" defaultValueComputed="current_timestamp">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createIndex tableName="call_log" indexName="idx_call_log_lead_ended">
+            <column name="lead_id"/>
+            <column name="ended_at" descending="true"/>
+        </createIndex>
+
+        <createIndex tableName="call_log" indexName="idx_call_log_agent_ended">
+            <column name="agent_login"/>
+            <column name="ended_at" descending="true"/>
+        </createIndex>
+
+        <createIndex tableName="call_log" indexName="idx_call_log_phone">
+            <column name="phone_number"/>
+        </createIndex>
+
+        <createIndex tableName="call_log" indexName="idx_call_log_agent_device_id">
+            <column name="agent_login"/>
+            <column name="device_call_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
