@@ -1,5 +1,6 @@
 package com.salescrm.web.rest;
 
+import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.security.SecurityUtils;
 import com.salescrm.service.ChatMessageService;
 import com.salescrm.service.UserService;
@@ -18,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -46,6 +48,32 @@ public class ChatMessageResource {
         this.userService = userService;
     }
 
+    /** The logged-in user reading or writing chat. */
+    private record Viewer(Long id, String login, boolean admin) {}
+
+    private Mono<Viewer> currentViewer() {
+        return SecurityUtils.getCurrentUserLogin()
+            .flatMap(userService::getUserWithAuthoritiesByLogin)
+            .zipWith(SecurityUtils.hasCurrentUserThisAuthority(AuthoritiesConstants.ADMIN).defaultIfEmpty(false))
+            .map(t -> new Viewer(t.getT1().getId(), t.getT1().getLogin(), Boolean.TRUE.equals(t.getT2())))
+            .switchIfEmpty(Mono.error(new AccessDeniedException("Login required")));
+    }
+
+    private static boolean isDirect(ChatMessageDTO m) {
+        return m.getRecipientId() != null || (m.getRecipientLogin() != null && !m.getRecipientLogin().isBlank());
+    }
+
+    private static boolean isMine(ChatMessageDTO m, Viewer v) {
+        boolean sender = (m.getUserId() != null && m.getUserId().equals(v.id())) || (m.getUserLogin() != null && m.getUserLogin().equalsIgnoreCase(v.login()));
+        boolean recipient = (m.getRecipientId() != null && m.getRecipientId().equals(v.id())) || (m.getRecipientLogin() != null && m.getRecipientLogin().equalsIgnoreCase(v.login()));
+        return sender || recipient;
+    }
+
+    /** Team/channel messages are visible to everyone; a direct message only to its two participants. */
+    private static boolean canSee(ChatMessageDTO m, Viewer v) {
+        return !isDirect(m) || isMine(m, v);
+    }
+
     /**
      * {@code POST  /api/messages} : Post a new chat message.
      *
@@ -59,8 +87,13 @@ public class ChatMessageResource {
         if (chatMessageDTO.getId() != null) {
             throw new BadRequestAlertException("A new chat message cannot already have an ID", ENTITY_NAME, "idexists");
         }
-        return chatMessageService
-            .save(chatMessageDTO)
+        return currentViewer()
+            .flatMap(viewer -> {
+                // Never trust the client's claim of who is sending
+                chatMessageDTO.setUserId(viewer.id());
+                chatMessageDTO.setUserLogin(viewer.login());
+                return chatMessageService.save(chatMessageDTO);
+            })
             .map(result -> {
                 try {
                     return ResponseEntity.created(new URI("/api/messages/" + result.getId()))
@@ -89,21 +122,17 @@ public class ChatMessageResource {
     ) {
         LOG.debug("REST request to get chat messages. channel: {}, page: {}, size: {}", channel, page, size);
 
-        if (channel != null && !channel.isBlank()) {
-            return chatMessageService.findByChannel(channel)
-                .collectList()
-                .map(ResponseEntity::ok);
-        }
-
-        if (page != null && size != null && size > 0) {
-            return chatMessageService.findAll(PageRequest.of(page, size))
-                .collectList()
-                .map(ResponseEntity::ok);
-        }
-
-        return chatMessageService.findAll()
-            .collectList()
-            .map(ResponseEntity::ok);
+        return currentViewer().flatMap(viewer -> {
+            Flux<ChatMessageDTO> source;
+            if (channel != null && !channel.isBlank()) {
+                source = chatMessageService.findByChannel(channel);
+            } else if (page != null && size != null && size > 0) {
+                source = chatMessageService.findAll(PageRequest.of(page, size));
+            } else {
+                source = chatMessageService.findAll();
+            }
+            return source.filter(m -> canSee(m, viewer)).collectList().map(ResponseEntity::ok);
+        });
     }
 
     /**
@@ -115,8 +144,8 @@ public class ChatMessageResource {
     @GetMapping("/channel/{channel}")
     public Mono<ResponseEntity<List<ChatMessageDTO>>> getMessagesByChannel(@PathVariable String channel) {
         LOG.debug("REST request to get chat messages for channel: {}", channel);
-        return chatMessageService.findByChannel(channel)
-            .collectList()
+        return currentViewer()
+            .flatMap(viewer -> chatMessageService.findByChannel(channel).filter(m -> canSee(m, viewer)).collectList())
             .map(ResponseEntity::ok);
     }
 
@@ -129,7 +158,8 @@ public class ChatMessageResource {
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<ChatMessageDTO>> streamMessages() {
         LOG.debug("Subscribing client to live chat SSE stream");
-        Flux<ServerSentEvent<ChatMessageDTO>> messageFlux = chatMessageService.getLiveMessageStream()
+        Flux<ServerSentEvent<ChatMessageDTO>> messageFlux = currentViewer()
+            .flatMapMany(viewer -> chatMessageService.getLiveMessageStream().filter(m -> canSee(m, viewer)))
             .map(dto -> ServerSentEvent.<ChatMessageDTO>builder()
                 .event("message")
                 .data(dto)
@@ -155,7 +185,9 @@ public class ChatMessageResource {
     @GetMapping("/{id:[0-9]+}")
     public Mono<ResponseEntity<ChatMessageDTO>> getMessage(@PathVariable Long id) {
         LOG.debug("REST request to get ChatMessage : {}", id);
-        return ResponseUtil.wrapOrNotFound(chatMessageService.findOne(id));
+        return ResponseUtil.wrapOrNotFound(
+            currentViewer().flatMap(viewer -> chatMessageService.findOne(id).filter(m -> canSee(m, viewer)))
+        );
     }
 
     /**
@@ -167,8 +199,20 @@ public class ChatMessageResource {
     @DeleteMapping("/{id:[0-9]+}")
     public Mono<ResponseEntity<Void>> deleteMessage(@PathVariable Long id) {
         LOG.debug("REST request to delete ChatMessage : {}", id);
-        return chatMessageService
-            .delete(id)
+        return currentViewer()
+            .flatMap(viewer ->
+                chatMessageService
+                    .findOne(id)
+                    .flatMap(m -> {
+                        boolean sender =
+                            (m.getUserId() != null && m.getUserId().equals(viewer.id())) ||
+                            (m.getUserLogin() != null && m.getUserLogin().equalsIgnoreCase(viewer.login()));
+                        if (!sender && !viewer.admin()) {
+                            return Mono.error(new AccessDeniedException("You can only delete your own messages"));
+                        }
+                        return chatMessageService.delete(id);
+                    })
+            )
             .thenReturn(
                 ResponseEntity.noContent()
                     .headers(HeaderUtil.createEntityDeletionAlert(applicationName, false, ENTITY_NAME, id.toString()))

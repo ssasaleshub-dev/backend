@@ -48,7 +48,14 @@ public class AuthenticateController {
 
     private final ReactiveAuthenticationManager authenticationManager;
 
-    public AuthenticateController(JwtEncoder jwtEncoder, ReactiveAuthenticationManager authenticationManager) {
+    private final com.salescrm.security.LoginAttemptLimiter loginAttemptLimiter;
+
+    public AuthenticateController(
+        JwtEncoder jwtEncoder,
+        ReactiveAuthenticationManager authenticationManager,
+        com.salescrm.security.LoginAttemptLimiter loginAttemptLimiter
+    ) {
+        this.loginAttemptLimiter = loginAttemptLimiter;
         this.jwtEncoder = jwtEncoder;
         this.authenticationManager = authenticationManager;
     }
@@ -56,11 +63,23 @@ public class AuthenticateController {
     @PostMapping("/authenticate")
     public Mono<ResponseEntity<JWTToken>> authorize(@Valid @RequestBody Mono<LoginVM> loginVM) {
         return loginVM
-            .flatMap(login ->
-                authenticationManager
+            .flatMap(login -> {
+                // Too many wrong passwords for this account recently: refuse without checking
+                if (loginAttemptLimiter.isBlocked(login.getUsername())) {
+                    long wait = loginAttemptLimiter.retryAfterSeconds(login.getUsername());
+                    return Mono.error(
+                        new org.springframework.web.server.ResponseStatusException(
+                            HttpStatus.TOO_MANY_REQUESTS,
+                            "Too many failed sign-in attempts. Try again in " + Math.max(1, (wait + 59) / 60) + " minute(s)."
+                        )
+                    );
+                }
+                return authenticationManager
                     .authenticate(new UsernamePasswordAuthenticationToken(login.getUsername(), login.getPassword()))
-                    .flatMap(auth -> Mono.fromCallable(() -> this.createToken(auth, login.isRememberMe())))
-            )
+                    .doOnNext(auth -> loginAttemptLimiter.recordSuccess(login.getUsername()))
+                    .doOnError(org.springframework.security.core.AuthenticationException.class, e -> loginAttemptLimiter.recordFailure(login.getUsername()))
+                    .flatMap(auth -> Mono.fromCallable(() -> this.createToken(auth, login.isRememberMe())));
+            })
             .map(jwt -> {
                 var httpHeaders = new HttpHeaders();
                 httpHeaders.setBearerAuth(jwt);

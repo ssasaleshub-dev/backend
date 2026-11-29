@@ -6,6 +6,7 @@ import static org.springframework.security.web.server.util.matcher.ServerWebExch
 import com.salescrm.security.AuthoritiesConstants;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UserDetailsRepositoryReactiveAuthenticationManager;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
@@ -87,6 +88,9 @@ public class SecurityConfiguration {
                     // attendance) requires a logged-in user; per-lead and per-owner rules are enforced
                     // in the resources via LeadAccessService.
                     .pathMatchers("/api/admin/**").hasAuthority(AuthoritiesConstants.ADMIN)
+                    // Ad attribution data (filled in by the Meta webhook): staff may read it, only admins may change it
+                    .pathMatchers(HttpMethod.GET, "/api/campaigns/**", "/api/ads/**", "/api/ad-sets/**", "/api/lead-forms/**").authenticated()
+                    .pathMatchers("/api/campaigns/**", "/api/ads/**", "/api/ad-sets/**", "/api/lead-forms/**").hasAuthority(AuthoritiesConstants.ADMIN)
                     .pathMatchers("/api/**").authenticated()
                     .pathMatchers("/services/**").authenticated()
                     .pathMatchers("/management/health").permitAll()

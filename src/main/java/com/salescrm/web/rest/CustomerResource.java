@@ -51,12 +51,58 @@ public class CustomerResource {
 
     private final com.salescrm.service.LeadAccessService leadAccessService;
 
+    private final com.salescrm.repository.LeadPreferenceRepository leadPreferenceRepository;
+
+    /**
+     * Which contacts a non-admin may see: those linked to a lead they can access, plus contacts with
+     * no lead at all (e.g. added by hand). Contacts that only belong to other desks' leads are hidden.
+     */
+    private record ContactScope(boolean admin, java.util.Set<Long> allowed, java.util.Set<Long> withLeads) {
+        boolean canSee(Long customerId) {
+            return admin || customerId == null || allowed.contains(customerId) || !withLeads.contains(customerId);
+        }
+    }
+
+    private Mono<ContactScope> contactScope() {
+        return leadAccessService.currentScope().flatMap(scope -> {
+            if (scope.isAdmin()) {
+                return Mono.just(new ContactScope(true, java.util.Set.of(), java.util.Set.of()));
+            }
+            return Mono.zip(
+                leadRepository.findAll().collectList(),
+                leadPreferenceRepository.findAll().filter(p -> p.getLeadId() != null).collectMap(com.salescrm.domain.LeadPreference::getLeadId)
+            ).map(t -> {
+                java.util.Set<Long> allowed = new java.util.HashSet<>();
+                java.util.Set<Long> withLeads = new java.util.HashSet<>();
+                for (com.salescrm.domain.Lead lead : t.getT1()) {
+                    if (lead.getCustomerId() == null) continue;
+                    withLeads.add(lead.getCustomerId());
+                    com.salescrm.domain.LeadPreference pref = t.getT2().get(lead.getId());
+                    if (pref != null && scope.canAccess(pref.getVisaType(), pref.getAssignedTo())) {
+                        allowed.add(lead.getCustomerId());
+                    }
+                }
+                return new ContactScope(false, allowed, withLeads);
+            });
+        });
+    }
+
+    private Mono<Void> checkContactAccess(Long customerId) {
+        return contactScope().flatMap(cs ->
+            cs.canSee(customerId)
+                ? Mono.<Void>empty()
+                : Mono.<Void>error(new org.springframework.security.access.AccessDeniedException("You do not have access to this contact"))
+        );
+    }
+
     public CustomerResource(
         CustomerService customerService,
         CustomerRepository customerRepository,
         com.salescrm.repository.LeadRepository leadRepository,
-        com.salescrm.service.LeadAccessService leadAccessService
+        com.salescrm.service.LeadAccessService leadAccessService,
+        com.salescrm.repository.LeadPreferenceRepository leadPreferenceRepository
     ) {
+        this.leadPreferenceRepository = leadPreferenceRepository;
         this.customerService = customerService;
         this.customerRepository = customerRepository;
         this.leadRepository = leadRepository;
@@ -112,8 +158,8 @@ public class CustomerResource {
             throw new BadRequestAlertException("Invalid ID", ENTITY_NAME, "idinvalid");
         }
 
-        return customerRepository
-            .existsById(id)
+        return checkContactAccess(id)
+            .then(Mono.defer(() -> customerRepository.existsById(id)))
             .flatMap(exists -> {
                 if (!exists) {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
@@ -154,8 +200,8 @@ public class CustomerResource {
             throw new BadRequestAlertException("Invalid ID", ENTITY_NAME, "idinvalid");
         }
 
-        return customerRepository
-            .existsById(id)
+        return checkContactAccess(id)
+            .then(Mono.defer(() -> customerRepository.existsById(id)))
             .flatMap(exists -> {
                 if (!exists) {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
@@ -188,9 +234,22 @@ public class CustomerResource {
         @RequestParam(name = "paged", required = false, defaultValue = "false") boolean paged
     ) {
         LOG.debug("REST request to get a page of Customers, paged: {}", paged);
-        return customerService
-            .countAll()
-            .zipWith(customerService.findAll(pageable).collectList())
+        return contactScope()
+            .flatMap(cs -> {
+                if (cs.admin()) {
+                    return customerService.countAll().zipWith(customerService.findAll(pageable).collectList());
+                }
+                return customerService
+                    .findAll(Pageable.unpaged(pageable.getSort()))
+                    .filter(c -> cs.canSee(c.getId()))
+                    .collectList()
+                    .map(all -> {
+                        int size = pageable.isPaged() ? pageable.getPageSize() : all.size();
+                        int from = pageable.isPaged() ? (int) Math.min((long) pageable.getPageNumber() * size, all.size()) : 0;
+                        int to = Math.min(from + Math.max(size, 0), all.size());
+                        return reactor.util.function.Tuples.of((long) all.size(), all.subList(from, to));
+                    });
+            })
             .map(countWithEntities -> {
                 Long total = countWithEntities.getT1();
                 List<CustomerDTO> entities = countWithEntities.getT2();
@@ -228,7 +287,7 @@ public class CustomerResource {
     @GetMapping("/{id}")
     public Mono<ResponseEntity<CustomerDTO>> getCustomer(@PathVariable("id") Long id) {
         LOG.debug("REST request to get Customer : {}", id);
-        Mono<CustomerDTO> customerDTO = customerService.findOne(id);
+        Mono<CustomerDTO> customerDTO = checkContactAccess(id).then(Mono.defer(() -> customerService.findOne(id)));
         return ResponseUtil.wrapOrNotFound(customerDTO);
     }
 
