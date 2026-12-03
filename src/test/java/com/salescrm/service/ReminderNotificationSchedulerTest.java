@@ -55,7 +55,11 @@ class ReminderNotificationSchedulerTest {
         assertThat(captor.getAllValues()).extracting(CrmNotification::getReferenceId)
             .containsExactlyInAnyOrder(first.getId().toString(), second.getId().toString());
         verify(events).claimForDispatch(first.getId());
-        verify(push, times(2)).sendPushNotification(org.mockito.ArgumentMatchers.eq("ranjani"), any(), any(), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Map<String, String>> data = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(push, times(2)).sendPushNotification(org.mockito.ArgumentMatchers.eq("ranjani"), any(), any(), data.capture());
+        assertThat(data.getAllValues()).extracting(d -> d.get("eventId"))
+            .containsExactlyInAnyOrder(first.getId().toString(), second.getId().toString());
     }
 
     @Test

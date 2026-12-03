@@ -132,6 +132,12 @@ public class ReminderNotificationScheduler {
                         data.put("encryptedLeadId", LeadIdCrypto.encrypt(event.getCandidateId()));
                     }
                     data.put("type", "REMINDER");
+                    if (refId != null) {
+                        // The app uses these to alert once and to tell two reminders for a lead apart
+                        data.put("eventId", refId);
+                        data.put("referenceId", refId);
+                        data.put("referenceType", refType);
+                    }
                     data.put("title", title);
                     data.put("message", message);
 

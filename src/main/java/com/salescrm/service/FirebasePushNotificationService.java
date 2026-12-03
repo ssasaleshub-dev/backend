@@ -306,7 +306,10 @@ public class FirebasePushNotificationService {
 
             String collapseTag = null;
             if (data != null) {
-                if (data.containsKey("leadId") && !data.get("leadId").isBlank()) {
+                if ("REMINDER".equals(data.get("type")) && data.get("eventId") != null) {
+                    // Per reminder, so one lead's reminders don't replace each other
+                    collapseTag = "event_" + data.get("eventId");
+                } else if (data.containsKey("leadId") && !data.get("leadId").isBlank()) {
                     collapseTag = "lead_" + data.get("leadId").trim();
                 } else if (data.containsKey("messageId") && !data.get("messageId").isBlank()) {
                     collapseTag = "chat_" + data.get("messageId").trim();
