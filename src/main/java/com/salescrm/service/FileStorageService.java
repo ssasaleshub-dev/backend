@@ -30,7 +30,7 @@ public class FileStorageService {
     static final long MAX_UPLOAD_BYTES = 25L * 1024 * 1024;
 
     /** Folders the app uploads into. Anything else is rejected. */
-    private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads", "tones");
+    private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads", "tones", "call-recordings");
 
     /**
      * Allowed file extensions and the content type they are stored with. The type is decided here,
@@ -51,6 +51,10 @@ public class FileStorageService {
         java.util.Map.entry(".m4a", "audio/mp4"),
         java.util.Map.entry(".ogg", "audio/ogg"),
         java.util.Map.entry(".wav", "audio/wav"),
+        java.util.Map.entry(".amr", "audio/amr"),
+        java.util.Map.entry(".aac", "audio/aac"),
+        java.util.Map.entry(".3gp", "audio/3gpp"),
+        java.util.Map.entry(".opus", "audio/opus"),
         java.util.Map.entry(".pdf", "application/pdf"),
         java.util.Map.entry(".doc", "application/msword"),
         java.util.Map.entry(".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
@@ -86,6 +90,9 @@ public class FileStorageService {
         }
         if ("tones".equals(targetFolder) && !contentType.startsWith("audio/")) {
             return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Reminder tones must be audio files."));
+        }
+        if ("call-recordings".equals(targetFolder) && !contentType.startsWith("audio/") && !contentType.startsWith("video/")) {
+            return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Call recordings must be audio files."));
         }
         String key = targetFolder + "/" + UUID.randomUUID() + extension;
         java.util.concurrent.atomic.AtomicLong received = new java.util.concurrent.atomic.AtomicLong();

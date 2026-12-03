@@ -108,7 +108,6 @@ class CallLogServiceImplTest {
         when(leadRepository.findByCustomer(55L)).thenReturn(Flux.empty());
         when(userRepository.findOneByLogin("agent1")).thenReturn(Mono.just(user));
         when(callLogRepository.save(any(CallLog.class))).thenAnswer(inv -> savedWith(inv.getArgument(0), 800L));
-        when(leadActivityService.logActivity(any())).thenReturn(Mono.empty());
 
         CallLogSyncRequest req = syncRequest("+919876543210", "OUTGOING", 60, "dev-x");
 
@@ -125,7 +124,7 @@ class CallLogServiceImplTest {
 
         when(callLogRepository.findFirstByAgentLoginAndDeviceCallId("agent1", "dev-y")).thenReturn(Mono.empty());
         when(customerRepository.findByPhoneNumber("+919000000000")).thenReturn(Mono.empty());
-        when(customerRepository.findByPhoneNumber("+919000000000")).thenReturn(Mono.empty());
+        when(customerRepository.findByPhoneNumber("9000000000")).thenReturn(Mono.empty());
         when(userRepository.findOneByLogin("agent1")).thenReturn(Mono.just(user));
         when(callLogRepository.save(any(CallLog.class))).thenAnswer(inv -> savedWith(inv.getArgument(0), 801L));
 

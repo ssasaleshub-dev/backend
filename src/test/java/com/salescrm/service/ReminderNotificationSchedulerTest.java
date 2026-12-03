@@ -44,7 +44,7 @@ class ReminderNotificationSchedulerTest {
         CrmEvent first = due(42L, "Call back");
         CrmEvent second = due(42L, "Collect documents");
         when(events.findPendingReminders(any())).thenReturn(Flux.just(first, second));
-        when(events.save(any(CrmEvent.class))).thenAnswer(i -> Mono.just(i.getArgument(0)));
+        when(events.claimForDispatch(any())).thenReturn(Mono.just(1));
         when(notifications.createNotification(any())).thenAnswer(i -> Mono.just(i.getArgument(0)));
 
         new ReminderNotificationScheduler(events, mock(CrmNotificationRepository.class), notifications, push, null, null, null)
@@ -54,8 +54,23 @@ class ReminderNotificationSchedulerTest {
         verify(notifications, times(2)).createNotification(captor.capture());
         assertThat(captor.getAllValues()).extracting(CrmNotification::getReferenceId)
             .containsExactlyInAnyOrder(first.getId().toString(), second.getId().toString());
-        assertThat(first.getNotificationSent()).isTrue();
+        verify(events).claimForDispatch(first.getId());
         verify(push, times(2)).sendPushNotification(org.mockito.ArgumentMatchers.eq("ranjani"), any(), any(), any());
+    }
+
+    @Test
+    void aReminderAlreadyClaimedElsewhereIsNotSentAgain() {
+        CrmEventRepository events = mock(CrmEventRepository.class);
+        CrmNotificationService notifications = mock(CrmNotificationService.class);
+        FirebasePushNotificationService push = mock(FirebasePushNotificationService.class);
+        when(events.findPendingReminders(any())).thenReturn(Flux.just(due(42L, "Call back")));
+        when(events.claimForDispatch(any())).thenReturn(Mono.just(0));
+
+        new ReminderNotificationScheduler(events, mock(CrmNotificationRepository.class), notifications, push, null, null, null)
+            .scanAndDispatchReminders();
+
+        verify(notifications, times(0)).createNotification(any());
+        verify(push, times(0)).sendPushNotification(any(), any(), any(), any());
     }
 
     @Test

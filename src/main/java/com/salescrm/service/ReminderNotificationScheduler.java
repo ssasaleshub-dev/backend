@@ -94,9 +94,6 @@ public class ReminderNotificationScheduler {
             })
             .flatMap(event -> {
                 LOG.info("Dispatching reminder notification for event: {} (candidate: {}, owner: {})", event.getTitle(), event.getCandidateName(), event.getUserId());
-                event.setIsPersisted();
-                event.setNotificationSent(Boolean.TRUE);
-
                 String rawCandidate = event.getCandidateName();
                 final String cleanCandidate = (rawCandidate != null && !rawCandidate.isBlank())
                     ? rawCandidate.replaceFirst("(?i)^Candidate:\\s*", "").trim()
@@ -139,9 +136,10 @@ public class ReminderNotificationScheduler {
                     data.put("message", message);
 
                     // Save event update and notification, then dispatch FCM push strictly to original owner
-                    return crmEventRepository.save(event)
-                        .then(crmNotificationService.createNotification(notification))
-                        .doOnSuccess(savedNotif -> {
+                    return crmEventRepository.claimForDispatch(event.getId())
+                        .filter(claimed -> claimed > 0)
+                        .flatMap(claimed -> crmNotificationService.createNotification(notification))
+                        .doOnNext(savedNotif -> {
                             if (firebasePushNotificationService != null && targetUserId != null) {
                                 // Send strictly to the original reminder receiver ONLY - NEVER broadcast to all users
                                 firebasePushNotificationService.sendPushNotification(
@@ -190,6 +188,10 @@ public class ReminderNotificationScheduler {
                                 })
                                 .subscribe();
                             }
+                        })
+                        .onErrorResume(err -> {
+                            LOG.error("Reminder {} could not be dispatched: {}", event.getId(), err.getMessage());
+                            return Mono.empty();
                         });
             })
             .subscribe(
