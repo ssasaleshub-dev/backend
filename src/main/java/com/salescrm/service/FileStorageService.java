@@ -30,7 +30,7 @@ public class FileStorageService {
     static final long MAX_UPLOAD_BYTES = 25L * 1024 * 1024;
 
     /** Folders the app uploads into. Anything else is rejected. */
-    private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads");
+    private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads", "tones");
 
     /**
      * Allowed file extensions and the content type they are stored with. The type is decided here,
@@ -83,6 +83,9 @@ public class FileStorageService {
         }
         if ("avatars".equals(targetFolder) && !contentType.startsWith("image/")) {
             return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Profile photos must be images."));
+        }
+        if ("tones".equals(targetFolder) && !contentType.startsWith("audio/")) {
+            return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Reminder tones must be audio files."));
         }
         String key = targetFolder + "/" + UUID.randomUUID() + extension;
         java.util.concurrent.atomic.AtomicLong received = new java.util.concurrent.atomic.AtomicLong();

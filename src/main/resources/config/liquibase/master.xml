@@ -43,4 +43,5 @@
     <include file="config/liquibase/changelog/20261123000000_added_lead_meta_data.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261124233000_added_google_integration_and_event_meeting.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261129000000_added_call_logs.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261203000000_added_reminder_tones.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>
