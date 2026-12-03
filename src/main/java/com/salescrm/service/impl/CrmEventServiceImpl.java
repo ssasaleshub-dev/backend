@@ -78,6 +78,13 @@ public class CrmEventServiceImpl implements CrmEventService {
             .findById(id)
             .flatMap(existing -> {
                 existing.setIsPersisted();
+                boolean rescheduled =
+                    (event.getEventDate() != null && !event.getEventDate().equals(existing.getEventDate())) ||
+                    (event.getEventTime() != null && !event.getEventTime().equals(existing.getEventTime())) ||
+                    (event.getRemindBeforeMinutes() != null && !event.getRemindBeforeMinutes().equals(existing.getRemindBeforeMinutes()));
+                if (rescheduled) {
+                    existing.setNotificationSent(Boolean.FALSE);
+                }
                 if (event.getTitle() != null) {
                     existing.setTitle(event.getTitle());
                 }

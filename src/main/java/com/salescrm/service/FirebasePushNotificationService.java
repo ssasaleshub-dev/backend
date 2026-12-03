@@ -47,7 +47,6 @@ public class FirebasePushNotificationService {
                     .doOnNext(udt -> {
                         if (udt.getUserId() != null && udt.getToken() != null && !udt.getToken().isBlank()) {
                             userTokens.computeIfAbsent(udt.getUserId().toLowerCase(), k -> ConcurrentHashMap.newKeySet()).add(udt.getToken().trim());
-                            userTokens.computeIfAbsent("default", k -> ConcurrentHashMap.newKeySet()).add(udt.getToken().trim());
                         }
                     })
                     .doOnComplete(() -> LOG.info("Loaded persisted FCM device tokens from PostgreSQL user_device_tokens table"))
@@ -109,7 +108,6 @@ public class FirebasePushNotificationService {
             final String cleanToken = token.trim();
 
             userTokens.computeIfAbsent(cleanUserId, k -> ConcurrentHashMap.newKeySet()).add(cleanToken);
-            userTokens.computeIfAbsent("default", k -> ConcurrentHashMap.newKeySet()).add(cleanToken);
             persistTokens();
             LOG.info("Registered and cached FCM token for user: {} (token={})", cleanUserId, maskToken(cleanToken));
 
@@ -176,10 +174,7 @@ public class FirebasePushNotificationService {
             Set<String> t = userTokens.get(userId.toLowerCase());
             if (t != null) result.addAll(t);
         }
-        if (result.isEmpty()) {
-            Set<String> def = userTokens.get("default");
-            if (def != null) result.addAll(def);
-        }
+        // No fallback: a user's notification must never be delivered to other people's devices
         return result;
     }
 
@@ -241,11 +236,6 @@ public class FirebasePushNotificationService {
             if (t != null) tokens.addAll(t);
         }
         if (tokens.isEmpty()) {
-            Set<String> def = userTokens.get("default");
-            if (def != null) tokens.addAll(def);
-        }
-
-        if (tokens.isEmpty()) {
             LOG.warn("No FCM device token available in cache for recipient id={} login={}. Checking DB fallback.", recipientId, recipientLogin);
             if (userDeviceTokenRepository != null) {
                 Flux.concat(
@@ -298,15 +288,6 @@ public class FirebasePushNotificationService {
                     if (t != null && !t.isBlank() && !senderTokens.contains(t)) {
                         targetTokens.add(t);
                     }
-                }
-            }
-        }
-
-        // Fallback: If only default token exists and not sender's token
-        if (targetTokens.isEmpty() && userTokens.containsKey("default")) {
-            for (String dt : userTokens.get("default")) {
-                if (!senderTokens.contains(dt)) {
-                    targetTokens.add(dt);
                 }
             }
         }

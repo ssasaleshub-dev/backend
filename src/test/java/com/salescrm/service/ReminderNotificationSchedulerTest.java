@@ -1,0 +1,66 @@
+package com.salescrm.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.salescrm.domain.CrmEvent;
+import com.salescrm.domain.CrmNotification;
+import com.salescrm.repository.CrmEventRepository;
+import com.salescrm.repository.CrmNotificationRepository;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+class ReminderNotificationSchedulerTest {
+
+    private static CrmEvent due(long leadId, String title) {
+        LocalDateTime when = LocalDateTime.now(ZoneId.of("Asia/Kolkata")).minusMinutes(1);
+        CrmEvent e = new CrmEvent();
+        e.setId(UUID.randomUUID());
+        e.setUserId("ranjani");
+        e.setCandidateId(leadId);
+        e.setTitle(title);
+        e.setEventDate(when.toLocalDate());
+        e.setEventTime(when.toLocalTime());
+        e.setRemindBeforeMinutes(0);
+        e.setNotificationSent(false);
+        e.setIsCompleted(false);
+        return e;
+    }
+
+    @Test
+    void everyReminderForTheSameLeadProducesItsOwnNotification() {
+        CrmEventRepository events = mock(CrmEventRepository.class);
+        CrmNotificationService notifications = mock(CrmNotificationService.class);
+        FirebasePushNotificationService push = mock(FirebasePushNotificationService.class);
+        CrmEvent first = due(42L, "Call back");
+        CrmEvent second = due(42L, "Collect documents");
+        when(events.findPendingReminders(any())).thenReturn(Flux.just(first, second));
+        when(events.save(any(CrmEvent.class))).thenAnswer(i -> Mono.just(i.getArgument(0)));
+        when(notifications.createNotification(any())).thenAnswer(i -> Mono.just(i.getArgument(0)));
+
+        new ReminderNotificationScheduler(events, mock(CrmNotificationRepository.class), notifications, push, null, null, null)
+            .scanAndDispatchReminders();
+
+        ArgumentCaptor<CrmNotification> captor = ArgumentCaptor.forClass(CrmNotification.class);
+        verify(notifications, times(2)).createNotification(captor.capture());
+        assertThat(captor.getAllValues()).extracting(CrmNotification::getReferenceId)
+            .containsExactlyInAnyOrder(first.getId().toString(), second.getId().toString());
+        assertThat(first.getNotificationSent()).isTrue();
+        verify(push, times(2)).sendPushNotification(org.mockito.ArgumentMatchers.eq("ranjani"), any(), any(), any());
+    }
+
+    @Test
+    void aUserWithoutADeviceNeverGetsOtherPeoplesTokens() {
+        FirebasePushNotificationService push = new FirebasePushNotificationService();
+        assertThat(push.getTokens("someone-without-a-device")).isEmpty();
+    }
+}

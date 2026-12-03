@@ -122,8 +122,12 @@ public class CrmNotificationServiceImpl implements CrmNotificationService {
         }
 
         boolean isChat = "CHAT".equalsIgnoreCase(notification.getType());
+        // Reminders are deduplicated by the event's notification_sent flag. Matching on reference here
+        // would swallow a second (or rescheduled) reminder.
+        boolean isReminder = "REMINDER".equalsIgnoreCase(notification.getType());
         boolean hasRefKey =
             !isChat &&
+            !isReminder &&
             notification.getUserId() != null &&
             !notification.getUserId().isBlank() &&
             notification.getReferenceId() != null &&
