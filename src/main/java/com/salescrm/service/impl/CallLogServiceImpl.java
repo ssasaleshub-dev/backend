@@ -20,10 +20,12 @@ import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -150,6 +152,48 @@ public class CallLogServiceImpl implements CallLogService {
                     })
                     .map(this::toDto);
             });
+    }
+
+    @Override
+    public Mono<CallLogDTO> deleteRecording(Long callLogId, boolean isAdmin) {
+        if (!isAdmin) {
+            return Mono.error(new AccessDeniedException("Only administrators can delete call recordings"));
+        }
+        return callLogRepository
+            .findById(callLogId)
+            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "CallLog not found: " + callLogId)))
+            .flatMap(callLog -> {
+                String keyToDelete = resolveRecordingKey(callLog);
+                Mono<Void> storageDelete = (fileStorageService != null && keyToDelete != null && !keyToDelete.isBlank())
+                    ? fileStorageService.deleteFile(keyToDelete)
+                    : Mono.empty();
+
+                return storageDelete.then(
+                    Mono.defer(() -> {
+                        callLog.setRecordingUrl(null);
+                        callLog.setRecordingKey(null);
+                        callLog.setRecordingFileName(null);
+                        callLog.setRecordingSize(null);
+                        return callLogRepository.save(callLog);
+                    })
+                );
+            })
+            .map(this::toDto);
+    }
+
+    private static String resolveRecordingKey(CallLog callLog) {
+        String key = callLog.getRecordingKey();
+        if (key != null && !key.isBlank()) {
+            return key.trim();
+        }
+        String url = callLog.getRecordingUrl();
+        if (url != null) {
+            int idx = url.indexOf("call-recordings/");
+            if (idx >= 0) {
+                return url.substring(idx);
+            }
+        }
+        return null;
     }
 
     @Override

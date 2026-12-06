@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 @Service
@@ -134,6 +135,19 @@ public class FileStorageService {
                         return new FileUploadResponse(publicUrl, key, originalFilename, mediaType, size);
                     });
             });
+    }
+
+    public Mono<Void> deleteFile(String key) {
+        if (key == null || key.isBlank()) {
+            return Mono.empty();
+        }
+        DeleteObjectRequest request = DeleteObjectRequest.builder()
+            .bucket(bucketName)
+            .key(key)
+            .build();
+        return Mono.fromFuture(s3Client.deleteObject(request))
+            .onErrorResume(err -> Mono.empty())
+            .then();
     }
 
     public record FileUploadResponse(String url, String key, String fileName, String mediaType, long fileSize) {}

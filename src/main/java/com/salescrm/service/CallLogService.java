@@ -14,6 +14,8 @@ public interface CallLogService {
 
     Mono<CallLogDTO> attachRecording(Long callLogId, FilePart filePart, String agentLogin, boolean isAdmin);
 
+    Mono<CallLogDTO> deleteRecording(Long callLogId, boolean isAdmin);
+
     Mono<CallLogDTO> updateCallLog(Long callLogId, String status, String notes, String agentLogin, boolean isAdmin);
 
     Flux<CallLogDTO> getCallLogsForLead(Long leadId);

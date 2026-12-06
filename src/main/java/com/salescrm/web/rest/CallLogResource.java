@@ -68,6 +68,17 @@ public class CallLogResource {
     }
 
     /**
+     * {@code DELETE /api/call-logs/{id}/recording} : Admin-only removal of an attached call recording.
+     */
+    @DeleteMapping(value = "/call-logs/{id}/recording", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ResponseEntity<CallLogDTO>> deleteRecording(@PathVariable("id") Long id) {
+        return leadAccessService
+            .requireAdmin()
+            .then(Mono.defer(() -> callLogService.deleteRecording(id, true)))
+            .map(ResponseEntity::ok);
+    }
+
+    /**
      * {@code PATCH /api/call-logs/{id}} : Update status or notes on a synced call log.
      */
     @PatchMapping(value = "/call-logs/{id}", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)

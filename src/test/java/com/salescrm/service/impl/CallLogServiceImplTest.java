@@ -27,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.junit.jupiter.api.Assertions;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -217,6 +218,45 @@ class CallLogServiceImplTest {
 
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> callLogService.attachRecording(999L, filePart, "agent1", false).block());
+    }
+
+    // ─────────────────────────── deleteRecording ────────────────────────
+
+    @Test
+    void deleteRecording_admin_deletesStorageFileAndClearsFields() {
+        CallLog callLog = callLog(11L, 101L, "+91999", "dev-del", "agent1");
+        callLog.setRecordingUrl("https://r2.example.com/call-recordings/rec.mp3");
+        callLog.setRecordingKey("call-recordings/rec.mp3");
+        callLog.setRecordingFileName("rec.mp3");
+        callLog.setRecordingSize(2048L);
+
+        when(callLogRepository.findById(11L)).thenReturn(Mono.just(callLog));
+        when(fileStorageService.deleteFile("call-recordings/rec.mp3")).thenReturn(Mono.empty());
+        when(callLogRepository.save(any())).thenAnswer(inv -> savedWith(inv.getArgument(0), 11L));
+
+        CallLogDTO result = callLogService.deleteRecording(11L, true).block();
+
+        verify(fileStorageService, times(1)).deleteFile("call-recordings/rec.mp3");
+        assertThat(result).isNotNull();
+        assertThat(result.getRecordingUrl()).isNull();
+        assertThat(result.getRecordingKey()).isNull();
+        assertThat(result.getRecordingFileName()).isNull();
+        assertThat(result.getRecordingSize()).isNull();
+    }
+
+    @Test
+    void deleteRecording_nonAdmin_throwsAccessDenied() {
+        Assertions.assertThrows(AccessDeniedException.class,
+            () -> callLogService.deleteRecording(11L, false).block());
+        verifyNoInteractions(callLogRepository, fileStorageService);
+    }
+
+    @Test
+    void deleteRecording_notFound_throwsNotFoundStatus() {
+        when(callLogRepository.findById(999L)).thenReturn(Mono.empty());
+
+        Assertions.assertThrows(ResponseStatusException.class,
+            () -> callLogService.deleteRecording(999L, true).block());
     }
 
     // ─────────────────────────── updateCallLog ───────────────────────────
