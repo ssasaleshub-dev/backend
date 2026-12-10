@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Device tokens were saved under the numeric user id, so pushes sent to a login found nothing. -->
+    <changeSet id="20261210000000-1" author="salescrm">
+        <sql>
+            UPDATE user_device_tokens SET user_id = (
+                SELECT LOWER(u.login) FROM jhi_user u WHERE CAST(u.id AS VARCHAR(100)) = user_device_tokens.user_id
+            )
+            WHERE EXISTS (
+                SELECT 1 FROM jhi_user u WHERE CAST(u.id AS VARCHAR(100)) = user_device_tokens.user_id
+            )
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

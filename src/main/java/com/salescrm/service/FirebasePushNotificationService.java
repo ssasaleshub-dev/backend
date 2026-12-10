@@ -139,6 +139,28 @@ public class FirebasePushNotificationService {
         }
     }
 
+    /**
+     * Saves a signed-in user's device. The database row is keyed by login, which is what reminders
+     * are sent to; the numeric id is only an in-memory alias for chat.
+     */
+    public void registerDevice(String login, String numericId, String token, String deviceType) {
+        if (login == null || token == null || token.isBlank()) return;
+        String cleanToken = token.trim();
+        // A phone belongs to whoever signed in last
+        userTokens.values().forEach(tokens -> tokens.remove(cleanToken));
+        if (numericId != null) {
+            userTokens.computeIfAbsent(numericId, k -> ConcurrentHashMap.newKeySet()).add(cleanToken);
+        }
+        registerToken(login, cleanToken, deviceType);
+    }
+
+    /** How many devices a push to this user would reach. */
+    public Mono<Integer> countDevices(String userId) {
+        Set<String> cached = getTokens(userId);
+        if (!cached.isEmpty() || userDeviceTokenRepository == null) return Mono.just(cached.size());
+        return userDeviceTokenRepository.findAllByUserId(userId.toLowerCase()).count().map(Long::intValue);
+    }
+
     public void removeToken(String token) {
         if (token == null || token.isBlank()) return;
         final String cleanToken = token.trim();
@@ -379,10 +401,11 @@ public class FirebasePushNotificationService {
         }
     }
 
-    private String cleanText(String text) {
+    String cleanText(String text) {
         if (text == null) return "";
         // Strip emojis and symbols to ensure clean professional notifications
-        return text.replaceAll("[\\p{So}\\p{Cn}\\uD83C-\\uDBFF\\uDC00-\\uDFFF]", "").trim();
+        // Match by code point: a hand-written surrogate range here also deleted hyphens
+        return text.replaceAll("[\\p{So}\\p{Cs}\\p{Cn}\\x{FE0F}\\x{200D}]", "").trim();
     }
 
     private String maskToken(String token) {

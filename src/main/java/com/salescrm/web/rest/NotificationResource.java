@@ -14,6 +14,7 @@ import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,22 +103,36 @@ public class NotificationResource {
             .switchIfEmpty(Mono.error(new AccessDeniedException("Login required to register a device")))
             .flatMap(rawLogin -> {
                 String login = rawLogin.trim().toLowerCase();
-                if (firebasePushNotificationService != null && token != null) {
-                    firebasePushNotificationService.registerToken(login, token, deviceType);
-                }
                 return userRepository.findOneByLogin(login)
-                    .doOnNext(user -> {
-                        if (firebasePushNotificationService != null && token != null && user.getId() != null) {
-                            firebasePushNotificationService.registerToken(user.getId().toString(), token, deviceType);
+                    .map(user -> Optional.ofNullable(user.getId()).map(String::valueOf))
+                    .defaultIfEmpty(Optional.empty())
+                    .map(numericUserId -> {
+                        if (firebasePushNotificationService != null && token != null) {
+                            firebasePushNotificationService.registerDevice(login, numericUserId.orElse(null), token, deviceType);
                         }
-                    })
-                    .thenReturn(login);
+                        return login;
+                    });
             })
             .map(userId -> {
                 Map<String, Object> response = new HashMap<>();
                 response.put("status", "success");
                 response.put("userId", userId);
                 return ResponseEntity.ok(response);
+            });
+    }
+
+    /**
+     * {@code POST  /api/notifications/fcm-token/unregister} : Stop pushing to a device on sign-out.
+     */
+    @PostMapping("/fcm-token/unregister")
+    public Mono<ResponseEntity<Void>> unregisterFcmToken(@RequestBody Map<String, String> payload) {
+        return SecurityUtils.getCurrentUserLogin()
+            .switchIfEmpty(Mono.error(new AccessDeniedException("Login required")))
+            .map(login -> {
+                if (firebasePushNotificationService != null) {
+                    firebasePushNotificationService.removeToken(payload.get("token"));
+                }
+                return ResponseEntity.noContent().<Void>build();
             });
     }
 
@@ -130,20 +145,21 @@ public class NotificationResource {
         String title = payload != null && payload.get("title") != null ? payload.get("title") : "Test Push Notification";
         String body = payload != null && payload.get("body") != null ? payload.get("body") : "Testing push notification delivery";
 
-        return leadAccessService.currentScope().map(scope -> {
+        return leadAccessService.currentScope().flatMap(scope -> {
             // Admins may test-push anyone; everyone else only themselves
             String targetUser = scope.isAdmin() && requestedTarget != null ? requestedTarget : scope.getLogin();
-            if (firebasePushNotificationService != null && !targetUser.isEmpty()) {
-                Map<String, String> data = new HashMap<>();
-                data.put("type", "TEST");
-                data.put("route", "/chat");
-                firebasePushNotificationService.sendPushNotification(targetUser, title, body, data);
+            if (firebasePushNotificationService == null || targetUser.isEmpty()) {
+                return Mono.just(ResponseEntity.ok(Map.<String, Object>of("status", "skipped", "devices", 0)));
             }
-
-            Map<String, Object> resp = new HashMap<>();
-            resp.put("status", "dispatched");
-            resp.put("targetUser", targetUser);
-            return ResponseEntity.ok(resp);
+            return firebasePushNotificationService
+                .countDevices(targetUser)
+                .map(devices -> {
+                    Map<String, String> data = new HashMap<>();
+                    data.put("type", "TEST");
+                    data.put("route", "/profile");
+                    firebasePushNotificationService.sendPushNotification(targetUser, title, body, data);
+                    return ResponseEntity.ok(Map.<String, Object>of("status", "dispatched", "targetUser", targetUser, "devices", devices));
+                });
         });
     }
 
