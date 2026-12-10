@@ -1,5 +1,6 @@
 package com.salescrm.service;
 
+import java.time.Duration;
 import com.salescrm.config.Constants;
 import com.salescrm.domain.Authority;
 import com.salescrm.domain.User;
@@ -41,6 +42,14 @@ public class UserService {
 
     public static String generateOtp() {
         return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
+
+    /** A repeated tap or request within this time does not send another code; the last one still works. */
+    private static final Duration CODE_RESEND_WAIT = Duration.ofSeconds(55);
+
+    private static boolean codeJustSent(User user) {
+        return user.getResetKey() != null && user.getResetDate() != null
+            && user.getResetDate().isAfter(Instant.now().minus(CODE_RESEND_WAIT));
     }
 
     private final UserRepository userRepository;
@@ -99,6 +108,7 @@ public class UserService {
             .findOneByEmailIgnoreCase(cleanQuery)
             .switchIfEmpty(userRepository.findOneByLogin(cleanQuery.toLowerCase()))
             .filter(User::isActivated)
+            .filter(user -> !codeJustSent(user))
             .publishOn(Schedulers.boundedElastic())
             .map(user -> {
                 user.setResetKey(generateOtp());
@@ -292,6 +302,7 @@ public class UserService {
     public Mono<User> requestChangePasswordOtp() {
         return SecurityUtils.getCurrentUserLogin()
             .flatMap(userRepository::findOneByLogin)
+            .filter(user -> !codeJustSent(user))
             .publishOn(Schedulers.boundedElastic())
             .map(user -> {
                 user.setResetKey(generateOtp());
