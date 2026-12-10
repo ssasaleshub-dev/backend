@@ -240,7 +240,8 @@ public class CustomerResource {
                     return customerService.countAll().zipWith(customerService.findAll(pageable).collectList());
                 }
                 return customerService
-                    .findAll(Pageable.unpaged(pageable.getSort()))
+                    // Everything, still sorted. An unpaged Pageable has no page size and crashes the query
+                    .findAll(org.springframework.data.domain.PageRequest.of(0, Integer.MAX_VALUE, pageable.getSort()))
                     .filter(c -> cs.canSee(c.getId()))
                     .collectList()
                     .map(all -> {
