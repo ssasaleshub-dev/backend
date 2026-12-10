@@ -44,7 +44,9 @@ public class NotificationLogService {
         String status,
         String detail,
         String referenceType,
-        String referenceId
+        String referenceId,
+        long devices,
+        long delivered
     ) {}
 
     public record Filter(Instant from, Instant to, String channel, String status, String search) {}
@@ -54,6 +56,19 @@ public class NotificationLogService {
     public record Result(List<Entry> items, long total, Summary summary) {}
 
     private static final int MAX_MESSAGE = 20000;
+
+    /**
+     * A push goes to each of a person's devices separately; those rows are shown as one send. Emails and
+     * in-app alerts are never merged, so a real duplicate stays visible.
+     */
+    private static final String SENDS =
+        "(SELECT MIN(id) AS id, MIN(created_at) AS created_at, channel, type, recipient, title, message, " +
+        "reference_type, reference_id, MAX(detail) AS detail, COUNT(*) AS devices, " +
+        "COUNT(CASE WHEN status = 'SENT' THEN 1 END) AS delivered, " +
+        "CASE WHEN COUNT(CASE WHEN status = 'SENT' THEN 1 END) > 0 THEN 'SENT' " +
+        "WHEN COUNT(CASE WHEN status = 'FAILED' THEN 1 END) > 0 THEN 'FAILED' ELSE 'NO_DEVICE' END AS status " +
+        "FROM notification_log GROUP BY CASE WHEN channel = 'PUSH' THEN 0 ELSE id END, date_trunc('minute', created_at), " +
+        "channel, type, recipient, title, message, reference_type, reference_id) AS sends";
 
     /** One scheduled reminder, with everything stored about it. */
     public record Reminder(
@@ -157,7 +172,8 @@ public class NotificationLogService {
                 "COUNT(CASE WHEN channel = 'PUSH' THEN 1 END), " +
                 "COUNT(CASE WHEN channel = 'EMAIL' THEN 1 END), " +
                 "COUNT(CASE WHEN channel = 'IN_APP' THEN 1 END), " +
-                "COUNT(CASE WHEN status <> 'SENT' THEN 1 END) FROM notification_log" +
+                "COUNT(CASE WHEN status <> 'SENT' THEN 1 END) FROM " +
+                SENDS +
                 cardWhere
             ),
             cardParams
@@ -173,14 +189,14 @@ public class NotificationLogService {
             )
             .one();
 
-        Mono<Long> total = bind(db.sql("SELECT COUNT(*) FROM notification_log" + listWhere), listParams)
+        Mono<Long> total = bind(db.sql("SELECT COUNT(*) FROM " + SENDS + listWhere), listParams)
             .map(row -> row.get(0, Long.class))
             .one();
 
         Mono<List<Entry>> items = bind(
             db.sql(
-                "SELECT id, created_at, channel, type, recipient, title, message, status, detail, reference_type, reference_id " +
-                "FROM notification_log" +
+                "SELECT * FROM " +
+                SENDS +
                 listWhere +
                 " ORDER BY created_at DESC, id DESC LIMIT " +
                 limit +
@@ -340,7 +356,9 @@ public class NotificationLogService {
             row.get("status", String.class),
             row.get("detail", String.class),
             row.get("reference_type", String.class),
-            row.get("reference_id", String.class)
+            row.get("reference_id", String.class),
+            row.get("devices", Long.class),
+            row.get("delivered", Long.class)
         );
     }
 

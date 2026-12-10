@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Which phone or browser a token belongs to, so a new token replaces its old one -->
+    <changeSet id="20261211010000-1" author="salescrm">
+        <addColumn tableName="user_device_tokens">
+            <column name="device_id" type="varchar(64)"/>
+        </addColumn>
+    </changeSet>
+
+    <!-- Old registrations had piled up (85 for one account). Keep the 10 most recently used per user;
+         a device removed here registers itself again the next time the app is opened. -->
+    <changeSet id="20261211010000-2" author="salescrm">
+        <sql>
+            DELETE FROM user_device_tokens WHERE id IN (
+                SELECT ranked.id FROM (
+                    SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY updated_at DESC NULLS LAST, id DESC) AS position
+                    FROM user_device_tokens
+                ) ranked
+                WHERE ranked.position > 10
+            )
+        </sql>
+    </changeSet>
+</databaseChangeLog>

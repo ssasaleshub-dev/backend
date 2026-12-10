@@ -15,6 +15,8 @@ public interface UserDeviceTokenRepository extends ReactiveCrudRepository<UserDe
 
     Mono<UserDeviceToken> findByToken(String token);
 
+    Flux<UserDeviceToken> findAllByDeviceId(String deviceId);
+
     @Modifying
     @Query("DELETE FROM user_device_tokens WHERE token = :token")
     Mono<Long> deleteByToken(String token);

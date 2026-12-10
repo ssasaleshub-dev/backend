@@ -92,6 +92,7 @@ public class NotificationResource {
         String token = payload != null ? payload.get("token") : null;
         String requestedUserId = payload != null ? payload.get("userId") : null;
         String numericId = payload != null ? payload.get("numericId") : null;
+        String deviceId = payload != null ? payload.get("deviceId") : null;
         String deviceType = payload != null ? (payload.get("deviceType") != null ? payload.get("deviceType") : payload.get("platform")) : null;
 
         // A device is only ever registered for the authenticated user. The userId / numericId sent
@@ -108,7 +109,7 @@ public class NotificationResource {
                     .defaultIfEmpty(Optional.empty())
                     .map(numericUserId -> {
                         if (firebasePushNotificationService != null && token != null) {
-                            firebasePushNotificationService.registerDevice(login, numericUserId.orElse(null), token, deviceType);
+                            firebasePushNotificationService.registerDevice(login, numericUserId.orElse(null), token, deviceType, deviceId);
                         }
                         return login;
                     });

@@ -33,6 +33,17 @@ public class UserDeviceToken implements Serializable {
     @Column("device_type")
     private String deviceType;
 
+    @Column("device_id")
+    private String deviceId;
+
+    public String getDeviceId() {
+        return deviceId;
+    }
+
+    public void setDeviceId(String deviceId) {
+        this.deviceId = deviceId;
+    }
+
     @Column("created_at")
     private Instant createdAt = Instant.now();
 

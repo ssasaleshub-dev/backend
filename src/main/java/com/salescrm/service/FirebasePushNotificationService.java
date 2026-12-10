@@ -1,5 +1,6 @@
 package com.salescrm.service;
 
+import java.util.Comparator;
 import com.google.firebase.messaging.*;
 import com.salescrm.domain.UserDeviceToken;
 import com.salescrm.repository.UserDeviceTokenRepository;
@@ -27,6 +28,7 @@ import reactor.core.publisher.Mono;
 public class FirebasePushNotificationService {
 
     private static final Logger LOG = LoggerFactory.getLogger(FirebasePushNotificationService.class);
+    static final int MAX_DEVICES_PER_USER = 10;
     private static final Path TOKENS_FILE = Path.of("fcm_device_tokens.properties");
 
     @Autowired(required = false)
@@ -60,9 +62,9 @@ public class FirebasePushNotificationService {
             }
         }
 
-        // 2. Load from disk properties fallback
+        // 2. Disk copy, only when there is no database: it would bring back devices already removed there
         try {
-            if (Files.exists(TOKENS_FILE)) {
+            if (userDeviceTokenRepository == null && Files.exists(TOKENS_FILE)) {
                 Properties props = new Properties();
                 try (InputStream in = Files.newInputStream(TOKENS_FILE)) {
                     props.load(in);
@@ -106,6 +108,10 @@ public class FirebasePushNotificationService {
     }
 
     public void registerToken(String userId, String token, String deviceType) {
+        registerToken(userId, token, deviceType, null);
+    }
+
+    private void registerToken(String userId, String token, String deviceType, String deviceId) {
         if (userId != null && token != null && !token.isBlank()) {
             final String cleanUserId = userId.toLowerCase().trim();
             final String cleanToken = token.trim();
@@ -119,6 +125,7 @@ public class FirebasePushNotificationService {
                 userDeviceTokenRepository.findByToken(cleanToken)
                     .flatMap(existing -> {
                         existing.setUserId(cleanUserId);
+                        if (deviceId != null) existing.setDeviceId(deviceId);
                         if (deviceType != null && !deviceType.isBlank()) {
                             existing.setDeviceType(deviceType.trim().toUpperCase());
                         }
@@ -129,11 +136,13 @@ public class FirebasePushNotificationService {
                         UserDeviceToken newToken = new UserDeviceToken();
                         newToken.setUserId(cleanUserId);
                         newToken.setToken(cleanToken);
+                        newToken.setDeviceId(deviceId);
                         newToken.setDeviceType(deviceType != null ? deviceType.trim().toUpperCase() : null);
                         newToken.setCreatedAt(Instant.now());
                         newToken.setUpdatedAt(Instant.now());
                         return userDeviceTokenRepository.save(newToken);
                     }))
+                    .doOnNext(saved -> removeOldDevices(cleanUserId, cleanToken, deviceId))
                     .subscribe(
                         saved -> LOG.info("Successfully persisted device token into user_device_tokens table for user: {}", cleanUserId),
                         err -> LOG.warn("Could not save token into user_device_tokens table: {}", err.getMessage())
@@ -147,6 +156,10 @@ public class FirebasePushNotificationService {
      * are sent to; the numeric id is only an in-memory alias for chat.
      */
     public void registerDevice(String login, String numericId, String token, String deviceType) {
+        registerDevice(login, numericId, token, deviceType, null);
+    }
+
+    public void registerDevice(String login, String numericId, String token, String deviceType, String deviceId) {
         if (login == null || token == null || token.isBlank()) return;
         String cleanToken = token.trim();
         // A phone belongs to whoever signed in last
@@ -154,7 +167,22 @@ public class FirebasePushNotificationService {
         if (numericId != null) {
             userTokens.computeIfAbsent(numericId, k -> ConcurrentHashMap.newKeySet()).add(cleanToken);
         }
-        registerToken(login, cleanToken, deviceType);
+        String cleanDeviceId = deviceId == null || deviceId.isBlank() || deviceId.length() > 64 ? null : deviceId.trim();
+        registerToken(login, cleanToken, deviceType, cleanDeviceId);
+    }
+
+    /** Old tokens of the same phone or browser, and anything beyond the newest few of a user. */
+    private void removeOldDevices(String userId, String currentToken, String deviceId) {
+        Flux<UserDeviceToken> sameDevice = deviceId == null ? Flux.empty() : userDeviceTokenRepository.findAllByDeviceId(deviceId);
+        Flux<UserDeviceToken> beyondLimit = userDeviceTokenRepository
+            .findAllByUserId(userId)
+            .sort(Comparator.comparing(UserDeviceToken::getUpdatedAt, Comparator.nullsFirst(Comparator.<Instant>naturalOrder())).reversed())
+            .skip(MAX_DEVICES_PER_USER);
+        Flux.concat(sameDevice, beyondLimit)
+            .map(UserDeviceToken::getToken)
+            .filter(token -> token != null && !token.equals(currentToken))
+            .distinct()
+            .subscribe(this::removeToken, error -> LOG.warn("Could not remove old devices: {}", error.getMessage()));
     }
 
     /** How many devices a push to this user would reach. */
