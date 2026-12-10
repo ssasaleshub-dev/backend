@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261210010000-1" author="salescrm">
+        <createTable tableName="notification_log">
+            <column name="id" type="bigint" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="created_at" type="${datetimeType}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="channel" type="varchar(10)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="type" type="varchar(60)"/>
+            <column name="recipient" type="varchar(255)"/>
+            <column name="title" type="varchar(255)"/>
+            <column name="message" type="varchar(500)"/>
+            <column name="status" type="varchar(12)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="detail" type="varchar(500)"/>
+            <column name="reference_type" type="varchar(50)"/>
+            <column name="reference_id" type="varchar(255)"/>
+        </createTable>
+        <createIndex tableName="notification_log" indexName="idx_notification_log_created_at">
+            <column name="created_at"/>
+        </createIndex>
+        <createIndex tableName="notification_log" indexName="idx_notification_log_reference">
+            <column name="reference_id"/>
+            <column name="type"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="20261210010000-2" author="salescrm">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM jhi_authority WHERE name = 'ROLE_SUPER_ADMIN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="jhi_authority">
+            <column name="name" value="ROLE_SUPER_ADMIN"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

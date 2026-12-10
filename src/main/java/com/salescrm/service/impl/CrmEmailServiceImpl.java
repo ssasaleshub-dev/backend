@@ -1,5 +1,6 @@
 package com.salescrm.service.impl;
 
+import com.salescrm.service.NotificationLogService;
 import com.salescrm.service.CrmEmailService;
 import com.salescrm.service.dto.EmailRequestDTO;
 import com.salescrm.service.dto.LeadBatchItemDTO;
@@ -75,6 +76,15 @@ public class CrmEmailServiceImpl implements CrmEmailService {
 
     public CrmEmailServiceImpl(JavaMailSender mailSender) {
         this.mailSender = mailSender;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationLogService notificationLogService;
+
+    /** Subject only: bodies can hold passwords and candidate details. */
+    private void logEmail(String to, String subject, String status, String detail) {
+        if (notificationLogService == null) return;
+        notificationLogService.record(NotificationLogService.EMAIL, "EMAIL", to, subject, null, status, detail, null, null);
     }
 
     // ─── Core send ───────────────────────────────────────────────────────────
@@ -454,9 +464,11 @@ public class CrmEmailServiceImpl implements CrmEmailService {
 
             mailSender.send(msg);
             LOG.info("[EMAIL] ✅ Sent '{}' to '{}'", subject, to);
+            logEmail(to, subject, NotificationLogService.SENT, cc == null || cc.isBlank() ? null : "Cc: " + cc);
 
         } catch (MailException | MessagingException | java.io.UnsupportedEncodingException e) {
             LOG.error("[EMAIL] ❌ Failed to send '{}' to '{}': {}", subject, to, e.getMessage(), e);
+            logEmail(to, subject, NotificationLogService.FAILED, e.getMessage());
         }
     }
 

@@ -227,11 +227,14 @@ public class NotificationResource {
 
         return userResolver.flatMap(userId -> {
             notification.setUserId(userId);
+            if (notification.getId() == null) notification.setId(UUID.randomUUID());
+            UUID requestedId = notification.getId();
             return crmNotificationService
                 .createNotification(notification)
                 .map(result -> {
                     try {
-                        if (firebasePushNotificationService != null) { firebasePushNotificationService.sendPushNotification(result.getUserId(), result.getTitle(), result.getMessage(), null); }
+                        // A different id means this was already sent before
+                        if (firebasePushNotificationService != null && requestedId.equals(result.getId())) { firebasePushNotificationService.sendPushNotification(result.getUserId(), result.getTitle(), result.getMessage(), result.getType() == null ? null : java.util.Map.of("type", result.getType())); }
                         return ResponseEntity.created(new URI("/api/notifications/" + result.getId())).body(result);
                     } catch (URISyntaxException e) {
                         throw new RuntimeException(e);

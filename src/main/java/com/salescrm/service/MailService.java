@@ -49,6 +49,14 @@ public class MailService {
         this.templateEngine = templateEngine;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationLogService notificationLogService;
+
+    private void logEmail(String to, String subject, String status, String detail) {
+        if (notificationLogService == null) return;
+        notificationLogService.record(NotificationLogService.EMAIL, "ACCOUNT_EMAIL", to, subject, null, status, detail, null, null);
+    }
+
     public void sendEmail(String to, String subject, String content, boolean isMultipart, boolean isHtml) {
         Mono.defer(() -> {
             sendEmailSync(to, subject, content, isMultipart, isHtml);
@@ -98,8 +106,10 @@ public class MailService {
 
             javaMailSender.send(mimeMessage);
             LOG.debug("Sent email to User '{}'", to);
+            logEmail(to, subject, NotificationLogService.SENT, null);
         } catch (MailException | MessagingException e) {
             LOG.warn("Email could not be sent to user '{}'", to, e);
+            logEmail(to, subject, NotificationLogService.FAILED, e.getMessage());
         }
     }
 

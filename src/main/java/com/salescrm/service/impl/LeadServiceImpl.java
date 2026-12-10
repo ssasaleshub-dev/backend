@@ -182,9 +182,9 @@ public class LeadServiceImpl implements LeadService {
     @Override
     public Mono<LeadDTO> update(LeadDTO leadDTO) {
         LOG.debug("Request to update Lead : {}", leadDTO);
+        // No notification here: an edited lead is not a new lead
         return leadRepository.save(leadMapper.toEntity(leadDTO))
-            .map(leadMapper::toDto)
-            .doOnSuccess(this::dispatchNewLeadPushNotification);
+            .map(leadMapper::toDto);
     }
 
     @Override

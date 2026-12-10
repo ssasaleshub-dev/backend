@@ -317,6 +317,9 @@ public class ReminderNotificationScheduler {
         return chain;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationLogService notificationLogService;
+
     private Mono<Void> checkAndSendMilestone(
         String staffUserId,
         String encryptedRefId,
@@ -325,7 +328,15 @@ public class ReminderNotificationScheduler {
         String title,
         String message
     ) {
-        return crmNotificationRepository.countByUserIdAndReferenceIdAndType(staffUserId, encryptedRefId, milestoneType)
+        Mono<Long> alreadySent = crmNotificationRepository.countByUserIdAndReferenceIdAndType(staffUserId, encryptedRefId, milestoneType);
+        if (notificationLogService != null) {
+            // The log still remembers alerts the staff member has cleared from their inbox
+            alreadySent = alreadySent
+                .defaultIfEmpty(0L)
+                .zipWith(notificationLogService.countInApp(staffUserId, encryptedRefId, milestoneType), Long::sum);
+        }
+
+        return alreadySent
             .flatMap(count -> {
                 if (count != null && count > 0) {
                     // Already sent to this assigned staff member - skip to prevent duplicate notifications

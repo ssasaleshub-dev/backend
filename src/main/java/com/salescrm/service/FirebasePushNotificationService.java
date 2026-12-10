@@ -35,6 +35,9 @@ public class FirebasePushNotificationService {
     @Autowired(required = false)
     private UserDeviceTokenRepository userDeviceTokenRepository;
 
+    @Autowired(required = false)
+    private NotificationLogService notificationLogService;
+
     // Resilient device token cache (userId -> Set of fcmTokens)
     private final Map<String, Set<String>> userTokens = new ConcurrentHashMap<>();
 
@@ -203,6 +206,7 @@ public class FirebasePushNotificationService {
     public void sendPushNotification(String userId, String title, String body, Map<String, String> data) {
         if (firebaseMessaging == null) {
             LOG.warn("FirebaseMessaging is not initialized. Skipping push notification.");
+            logPush(userId, title, body, data, NotificationLogService.FAILED, "Push is not configured on the server");
             return;
         }
 
@@ -213,10 +217,17 @@ public class FirebasePushNotificationService {
                 userDeviceTokenRepository.findAllByUserId(userId.toLowerCase())
                     .map(UserDeviceToken::getToken)
                     .filter(t -> t != null && !t.isBlank())
-                    .subscribe(dbToken -> {
-                        String clean = dbToken.trim();
-                        userTokens.computeIfAbsent(userId.toLowerCase(), k -> ConcurrentHashMap.newKeySet()).add(clean);
-                        sendDirectPush(clean, userId, title, body, data);
+                    .map(String::trim)
+                    .distinct()
+                    .collectList()
+                    .subscribe(dbTokens -> {
+                        if (dbTokens.isEmpty()) {
+                            logPush(userId, title, body, data, NotificationLogService.NO_DEVICE, "No phone or browser registered");
+                        }
+                        for (String clean : dbTokens) {
+                            userTokens.computeIfAbsent(userId.toLowerCase(), k -> ConcurrentHashMap.newKeySet()).add(clean);
+                            sendDirectPush(clean, userId, title, body, data);
+                        }
                     });
             }
             return;
@@ -239,6 +250,9 @@ public class FirebasePushNotificationService {
             }
         }
         LOG.info("Broadcasting push notification to {} registered device(s): '{}'", uniqueTokens.size(), title);
+        if (uniqueTokens.isEmpty()) {
+            logPush("all users", title, body, data, NotificationLogService.NO_DEVICE, "No phone or browser registered");
+        }
         for (String token : uniqueTokens) {
             sendDirectPush(token, "all_users", title, body, data);
         }
@@ -266,12 +280,20 @@ public class FirebasePushNotificationService {
                 )
                 .map(UserDeviceToken::getToken)
                 .filter(t -> t != null && !t.isBlank())
-                .subscribe(dbToken -> {
-                    String clean = dbToken.trim();
-                    if (recipientLogin != null) {
-                        userTokens.computeIfAbsent(recipientLogin.toLowerCase(), k -> ConcurrentHashMap.newKeySet()).add(clean);
+                .map(String::trim)
+                .distinct()
+                .collectList()
+                .subscribe(dbTokens -> {
+                    String recipient = recipientLogin != null ? recipientLogin : recipientId;
+                    if (dbTokens.isEmpty()) {
+                        logPush(recipient, title, body, data, NotificationLogService.NO_DEVICE, "No phone or browser registered");
                     }
-                    sendDirectPush(clean, recipientLogin != null ? recipientLogin : recipientId, title, body, data);
+                    for (String clean : dbTokens) {
+                        if (recipientLogin != null) {
+                            userTokens.computeIfAbsent(recipientLogin.toLowerCase(), k -> ConcurrentHashMap.newKeySet()).add(clean);
+                        }
+                        sendDirectPush(clean, recipient, title, body, data);
+                    }
                 });
             }
             return;
@@ -391,14 +413,47 @@ public class FirebasePushNotificationService {
 
             String response = firebaseMessaging.send(messageBuilder.build());
             LOG.info("FCM push sent to user {}: messageId={}", userId, response);
+            logPush(ownerOf(token, userId), title, body, data, NotificationLogService.SENT, "Device " + maskToken(token));
         } catch (FirebaseMessagingException e) {
             LOG.error("Failed to send direct FCM push to user {}: {}", userId, e.getMessage());
+            logPush(ownerOf(token, userId), title, body, data, NotificationLogService.FAILED, "Device " + maskToken(token) + ": " + e.getMessage());
             if (e.getMessagingErrorCode() == MessagingErrorCode.UNREGISTERED) {
                 removeToken(token);
             }
         } catch (Exception e) {
             LOG.error("Failed to send direct FCM push: {}", e.getMessage());
+            logPush(ownerOf(token, userId), title, body, data, NotificationLogService.FAILED, e.getMessage());
         }
+    }
+
+    /** Broadcasts are sent per device; the log names the person who owns it. */
+    private String ownerOf(String token, String fallback) {
+        return userTokens
+            .entrySet()
+            .stream()
+            .filter(e -> e.getValue().contains(token) && !e.getKey().matches("\\d+"))
+            .map(Map.Entry::getKey)
+            .findFirst()
+            .orElse(fallback);
+    }
+
+    private void logPush(String recipient, String title, String body, Map<String, String> data, String status, String detail) {
+        if (notificationLogService == null) return;
+        String referenceType = null;
+        String referenceId = null;
+        String type = "GENERAL";
+        if (data != null) {
+            if (data.get("type") != null) type = data.get("type");
+            if (data.get("eventId") != null) {
+                referenceType = "EVENT";
+                referenceId = data.get("eventId");
+            } else if (data.get("leadId") != null) {
+                referenceType = "LEAD";
+                referenceId = data.get("leadId");
+            }
+        }
+        notificationLogService.record(NotificationLogService.PUSH, type, recipient, cleanText(title), cleanText(body),
+            status, detail, referenceType, referenceId);
     }
 
     String cleanText(String text) {

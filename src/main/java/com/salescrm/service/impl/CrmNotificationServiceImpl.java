@@ -1,5 +1,6 @@
 package com.salescrm.service.impl;
 
+import com.salescrm.service.NotificationLogService;
 import com.salescrm.domain.CrmNotification;
 import com.salescrm.domain.User;
 import com.salescrm.repository.CrmNotificationRepository;
@@ -108,6 +109,15 @@ public class CrmNotificationServiceImpl implements CrmNotificationService {
             .flatMap(altUserId -> crmNotificationRepository.deleteAllByUserIdOrAltUserId(cleanUserId, altUserId));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationLogService notificationLogService;
+
+    private void logInApp(CrmNotification n) {
+        if (notificationLogService == null) return;
+        notificationLogService.record(NotificationLogService.IN_APP, n.getType(), n.getUserId(), n.getTitle(), n.getMessage(),
+            NotificationLogService.SENT, null, n.getReferenceType(), n.getReferenceId());
+    }
+
     @Override
     public Mono<CrmNotification> createNotification(CrmNotification notification) {
         LOG.debug("Request to create notification: {}", notification);
@@ -140,6 +150,7 @@ public class CrmNotificationServiceImpl implements CrmNotificationService {
             .map(CrmNotification::setIsPersisted)
             .doOnSuccess(saved -> {
                 if (saved != null) {
+                    logInApp(saved);
                     broadcastNotification(saved);
                 }
             });

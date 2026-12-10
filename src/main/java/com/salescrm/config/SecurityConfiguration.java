@@ -88,6 +88,7 @@ public class SecurityConfiguration {
                     // attendance) requires a logged-in user; per-lead and per-owner rules are enforced
                     // in the resources via LeadAccessService.
                     .pathMatchers("/api/admin/**").hasAuthority(AuthoritiesConstants.ADMIN)
+                    .pathMatchers("/api/notification-log/**").hasAuthority(AuthoritiesConstants.SUPER_ADMIN)
                     // Ad attribution data (filled in by the Meta webhook): staff may read it, only admins may change it
                     .pathMatchers(HttpMethod.GET, "/api/campaigns/**", "/api/ads/**", "/api/ad-sets/**", "/api/lead-forms/**").authenticated()
                     .pathMatchers("/api/campaigns/**", "/api/ads/**", "/api/ad-sets/**", "/api/lead-forms/**").hasAuthority(AuthoritiesConstants.ADMIN)

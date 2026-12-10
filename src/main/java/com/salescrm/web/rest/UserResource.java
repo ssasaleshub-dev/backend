@@ -1,5 +1,8 @@
 package com.salescrm.web.rest;
 
+import java.util.Set;
+import java.util.HashSet;
+import com.salescrm.security.SecurityUtils;
 import com.salescrm.config.Constants;
 import com.salescrm.domain.User;
 import com.salescrm.repository.UserRepository;
@@ -131,7 +134,7 @@ public class UserResource {
                 if (Boolean.TRUE.equals(emailExists)) {
                     return Mono.error(new EmailAlreadyUsedException());
                 }
-                return userService.createUser(userDTO);
+                return requireSuperAdminIf(isSuperAdmin(userDTO.getAuthorities())).then(Mono.defer(() -> userService.createUser(userDTO)));
             })
             .doOnSuccess(mailService::sendCreationEmail)
             .map(user -> {
@@ -178,7 +181,20 @@ public class UserResource {
                 if (Boolean.TRUE.equals(loginExists)) {
                     return Mono.error(new LoginAlreadyUsedException());
                 }
-                return userService.updateUser(userDTO);
+                return userRepository
+                    .findById(userDTO.getId())
+                    .flatMap(current -> userService.getUserWithAuthoritiesByLogin(current.getLogin()))
+                    .flatMap(current -> {
+                        boolean targetIsSuper = isSuperAdmin(new AdminUserDTO(current).getAuthorities());
+                        boolean needed = targetIsSuper || isSuperAdmin(userDTO.getAuthorities());
+                        if (targetIsSuper) {
+                            // The Users screen sends a single role, which must not silently drop this one
+                            Set<String> authorities = new HashSet<>(userDTO.getAuthorities());
+                            authorities.add(AuthoritiesConstants.SUPER_ADMIN);
+                            userDTO.setAuthorities(authorities);
+                        }
+                        return requireSuperAdminIf(needed).then(Mono.defer(() -> userService.updateUser(userDTO)));
+                    });
             })
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
             .map(user ->
@@ -224,6 +240,20 @@ public class UserResource {
             .map(headers -> ResponseEntity.ok().headers(headers).body(userService.getAllManagedUsers(pageable)));
     }
 
+    private static boolean isSuperAdmin(Set<String> authorities) {
+        return authorities != null && authorities.contains(AuthoritiesConstants.SUPER_ADMIN);
+    }
+
+    /** Ordinary admins must not create, change or remove a super admin. */
+    private Mono<Void> requireSuperAdminIf(boolean needed) {
+        if (!needed) return Mono.empty();
+        return SecurityUtils.hasCurrentUserThisAuthority(AuthoritiesConstants.SUPER_ADMIN).flatMap(allowed ->
+            Boolean.TRUE.equals(allowed)
+                ? Mono.<Void>empty()
+                : Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a super admin can do this"))
+        );
+    }
+
     private boolean onlyContainsAllowedProperties(Pageable pageable) {
         return pageable.getSort().stream().map(Sort.Order::getProperty).allMatch(ALLOWED_ORDERED_PROPERTIES::contains);
     }
@@ -255,7 +285,9 @@ public class UserResource {
     public Mono<ResponseEntity<Void>> deleteUser(@PathVariable("login") @Pattern(regexp = Constants.LOGIN_REGEX) String login) {
         LOG.debug("REST request to delete User: {}", login);
         return userService
-            .deleteUser(login)
+            .getUserWithAuthoritiesByLogin(login)
+            .flatMap(target -> requireSuperAdminIf(isSuperAdmin(new AdminUserDTO(target).getAuthorities())))
+            .then(Mono.defer(() -> userService.deleteUser(login)))
             .then(
                 Mono.just(
                     ResponseEntity.noContent()
