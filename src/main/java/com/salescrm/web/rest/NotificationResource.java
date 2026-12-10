@@ -14,7 +14,6 @@ import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,28 +90,22 @@ public class NotificationResource {
     public Mono<ResponseEntity<Map<String, Object>>> registerFcmToken(@RequestBody Map<String, String> payload) {
         String token = payload != null ? payload.get("token") : null;
         String requestedUserId = payload != null ? payload.get("userId") : null;
-        String numericId = payload != null ? payload.get("numericId") : null;
         String deviceId = payload != null ? payload.get("deviceId") : null;
         String deviceType = payload != null ? (payload.get("deviceType") != null ? payload.get("deviceType") : payload.get("platform")) : null;
 
-        // A device is only ever registered for the authenticated user. The userId / numericId sent
-        // by the client are ignored: honouring them would let anyone receive another user's pushes.
-        if (requestedUserId != null || numericId != null) {
+        // A device is only ever registered for the authenticated user. The userId sent
+        // by the client is ignored: honouring them would let anyone receive another user's pushes.
+        if (requestedUserId != null) {
             LOG.debug("Ignoring client-supplied user identifiers on FCM token registration");
         }
         return SecurityUtils.getCurrentUserLogin()
             .switchIfEmpty(Mono.error(new AccessDeniedException("Login required to register a device")))
-            .flatMap(rawLogin -> {
+            .map(rawLogin -> {
                 String login = rawLogin.trim().toLowerCase();
-                return userRepository.findOneByLogin(login)
-                    .map(user -> Optional.ofNullable(user.getId()).map(String::valueOf))
-                    .defaultIfEmpty(Optional.empty())
-                    .map(numericUserId -> {
-                        if (firebasePushNotificationService != null && token != null) {
-                            firebasePushNotificationService.registerDevice(login, numericUserId.orElse(null), token, deviceType, deviceId);
-                        }
-                        return login;
-                    });
+                if (firebasePushNotificationService != null && token != null) {
+                    firebasePushNotificationService.registerDevice(login, token, deviceType, deviceId);
+                }
+                return login;
             })
             .map(userId -> {
                 Map<String, Object> response = new HashMap<>();

@@ -15,7 +15,18 @@ public interface UserDeviceTokenRepository extends ReactiveCrudRepository<UserDe
 
     Mono<UserDeviceToken> findByToken(String token);
 
-    Flux<UserDeviceToken> findAllByDeviceId(String deviceId);
+    /** Earlier tokens of the same phone or browser. */
+    @Modifying
+    @Query("DELETE FROM user_device_tokens WHERE device_id = :deviceId AND token <> :token")
+    Mono<Long> deleteReplaced(String deviceId, String token);
+
+    /** Keeps the 10 most recently used devices of a user. */
+    @Modifying
+    @Query(
+        "DELETE FROM user_device_tokens WHERE user_id = :userId AND id NOT IN " +
+        "(SELECT id FROM user_device_tokens WHERE user_id = :userId ORDER BY updated_at DESC NULLS LAST, id DESC LIMIT 10)"
+    )
+    Mono<Long> deleteAllButNewest(String userId);
 
     @Modifying
     @Query("DELETE FROM user_device_tokens WHERE token = :token")

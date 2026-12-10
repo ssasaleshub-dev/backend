@@ -156,3 +156,6 @@ coverage/
 *firebase-service-account*.json
 
 .env
+
+# local copy of device tokens, never commit
+fcm_device_tokens.properties

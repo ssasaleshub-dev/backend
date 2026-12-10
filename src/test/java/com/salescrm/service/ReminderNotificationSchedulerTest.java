@@ -80,6 +80,6 @@ class ReminderNotificationSchedulerTest {
     @Test
     void aUserWithoutADeviceNeverGetsOtherPeoplesTokens() {
         FirebasePushNotificationService push = new FirebasePushNotificationService();
-        assertThat(push.getTokens("someone-without-a-device")).isEmpty();
+        assertThat(push.countDevices("someone-without-a-device").block()).isZero();
     }
 }
