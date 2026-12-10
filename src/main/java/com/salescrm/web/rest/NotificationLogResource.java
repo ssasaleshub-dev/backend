@@ -1,5 +1,7 @@
 package com.salescrm.web.rest;
 
+import org.springframework.format.annotation.DateTimeFormat;
+import java.time.LocalDate;
 import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.service.NotificationLogService;
 import java.time.Instant;
@@ -33,5 +35,19 @@ public class NotificationLogResource {
         @RequestParam(name = "size", defaultValue = "50") int size
     ) {
         return notificationLogService.search(new NotificationLogService.Filter(from, to, channel, status, search), page, size);
+    }
+
+    /** What every staff member has scheduled. */
+    @GetMapping("/reminders")
+    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
+    public Mono<NotificationLogService.ReminderResult> reminders(
+        @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+        @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+        @RequestParam(name = "status", required = false) String status,
+        @RequestParam(name = "search", required = false) String search,
+        @RequestParam(name = "page", defaultValue = "0") int page,
+        @RequestParam(name = "size", defaultValue = "50") int size
+    ) {
+        return notificationLogService.reminders(from, to, status, search, page, size);
     }
 }

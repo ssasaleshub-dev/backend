@@ -52,9 +52,11 @@ public class MailService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NotificationLogService notificationLogService;
 
-    private void logEmail(String to, String subject, String status, String detail) {
+    private void logEmail(String to, String subject, String content, String status, String detail) {
         if (notificationLogService == null) return;
-        notificationLogService.record(NotificationLogService.EMAIL, "ACCOUNT_EMAIL", to, subject, null, status, detail, null, null);
+        // Account emails carry one-time codes; hide any that sit outside the usual code box
+        String text = content == null ? null : NotificationLogService.readableText(content).replaceAll("\\b\\d{6}\\b", "[hidden]");
+        notificationLogService.record(NotificationLogService.EMAIL, "ACCOUNT_EMAIL", to, subject, text, status, detail, null, null);
     }
 
     public void sendEmail(String to, String subject, String content, boolean isMultipart, boolean isHtml) {
@@ -106,10 +108,10 @@ public class MailService {
 
             javaMailSender.send(mimeMessage);
             LOG.debug("Sent email to User '{}'", to);
-            logEmail(to, subject, NotificationLogService.SENT, null);
+            logEmail(to, subject, content, NotificationLogService.SENT, null);
         } catch (MailException | MessagingException e) {
             LOG.warn("Email could not be sent to user '{}'", to, e);
-            logEmail(to, subject, NotificationLogService.FAILED, e.getMessage());
+            logEmail(to, subject, content, NotificationLogService.FAILED, e.getMessage());
         }
     }
 

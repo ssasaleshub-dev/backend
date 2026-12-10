@@ -1,5 +1,8 @@
 package com.salescrm.service;
 
+import org.springframework.web.util.HtmlUtils;
+import java.time.LocalTime;
+import java.time.LocalDate;
 import io.r2dbc.spi.Readable;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -50,6 +53,29 @@ public class NotificationLogService {
 
     public record Result(List<Entry> items, long total, Summary summary) {}
 
+    private static final int MAX_MESSAGE = 20000;
+
+    /** One scheduled reminder, with everything stored about it. */
+    public record Reminder(
+        String id,
+        String userId,
+        String title,
+        String description,
+        LocalDate eventDate,
+        LocalTime eventTime,
+        Integer remindBeforeMinutes,
+        String eventType,
+        String priority,
+        Long candidateId,
+        String candidateName,
+        String meetingLink,
+        String status,
+        Instant createdAt,
+        Instant updatedAt
+    ) {}
+
+    public record ReminderResult(List<Reminder> items, long total) {}
+
     private final DatabaseClient db;
 
     public NotificationLogService(DatabaseClient db) {
@@ -73,8 +99,7 @@ public class NotificationLogService {
         values.put("type", cut(type, 60));
         values.put("recipient", cut(recipient, 255));
         values.put("title", cut(title, 255));
-        // Private chats are logged as sent, never with what was said
-        values.put("message", "CHAT".equalsIgnoreCase(type) ? "Chat message" : cut(message, 500));
+        values.put("message", cut(message, MAX_MESSAGE));
         values.put("status", status);
         values.put("detail", cut(detail, 500));
         values.put("referenceType", cut(referenceType, 50));
@@ -169,6 +194,102 @@ public class NotificationLogService {
             .collectList();
 
         return Mono.zip(items, total, summary).map(t -> new Result(t.getT1(), t.getT2(), t.getT3()));
+    }
+
+    /**
+     * The words a person reads in an email. Passwords, one-time codes and sign-in links are left out:
+     * anyone who could read them here could take over that account.
+     */
+    public static String readableText(String content) {
+        if (content == null) return null;
+        String text = content
+            .replaceAll("(?is)<(style|script|head|title)\\b.*?</\\1>", " ")
+            .replaceAll("(?s)<!--.*?-->", " ")
+            .replaceAll("(?is)(class=\"code-text\"[^>]*>).*?</", "$1[hidden]</")
+            .replaceAll("\\s+", " ")
+            .replaceAll("(?i)<(br|/p|/div|/tr|/li|/h[1-6]|/table)[^>]*>", "\n")
+            .replaceAll("(?i)</td>", " ")
+            .replaceAll("<[^>]+>", "");
+        return HtmlUtils.htmlUnescape(text)
+            .replace('\u00a0', ' ')
+            .replaceAll("(?i)\\b(key|token)=[^\\s&]+", "$1=[hidden]")
+            .replaceAll("(Temporary Password)\\s+\\S+", "$1 [hidden]")
+            .replaceAll("[ \t]+", " ")
+            .replaceAll(" ?\n[ \n]*", "\n")
+            .trim();
+    }
+
+    public Mono<ReminderResult> reminders(LocalDate from, LocalDate to, String status, String search, int page, int size) {
+        int limit = Math.min(Math.max(size, 1), 1000);
+        long offset = (long) Math.max(page, 0) * limit;
+        Map<String, Object> params = new LinkedHashMap<>();
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        if (from != null) {
+            where.append(" AND event_date >= :from");
+            params.put("from", from);
+        }
+        if (to != null) {
+            where.append(" AND event_date <= :to");
+            params.put("to", to);
+        }
+        if ("DONE".equalsIgnoreCase(status)) {
+            where.append(" AND is_completed = true");
+        } else if ("SENT".equalsIgnoreCase(status)) {
+            where.append(" AND is_completed IS NOT TRUE AND notification_sent = true");
+        } else if ("WAITING".equalsIgnoreCase(status)) {
+            where.append(" AND is_completed IS NOT TRUE AND notification_sent IS NOT TRUE");
+        }
+        if (search != null && !search.isBlank()) {
+            where.append(
+                " AND (LOWER(user_id) LIKE :search OR LOWER(title) LIKE :search OR LOWER(description) LIKE :search " +
+                "OR LOWER(candidate_name) LIKE :search)"
+            );
+            params.put("search", "%" + search.trim().toLowerCase() + "%");
+        }
+
+        Mono<Long> total = bind(db.sql("SELECT COUNT(*) FROM crm_events_reminders" + where), params)
+            .map(row -> row.get(0, Long.class))
+            .one();
+        Mono<List<Reminder>> items = bind(
+            db.sql(
+                "SELECT * FROM crm_events_reminders" +
+                where +
+                " ORDER BY event_date DESC, event_time DESC, created_at DESC LIMIT " +
+                limit +
+                " OFFSET " +
+                offset
+            ),
+            params
+        )
+            .map(NotificationLogService::toReminder)
+            .all()
+            .collectList();
+        return Mono.zip(items, total).map(t -> new ReminderResult(t.getT1(), t.getT2()));
+    }
+
+    private static Reminder toReminder(Readable row) {
+        String status = Boolean.TRUE.equals(row.get("is_completed", Boolean.class))
+            ? "DONE"
+            : Boolean.TRUE.equals(row.get("notification_sent", Boolean.class)) ? "SENT" : "WAITING";
+        LocalDateTime createdAt = row.get("created_at", LocalDateTime.class);
+        LocalDateTime updatedAt = row.get("updated_at", LocalDateTime.class);
+        return new Reminder(
+            String.valueOf(row.get("id")),
+            row.get("user_id", String.class),
+            row.get("title", String.class),
+            row.get("description", String.class),
+            row.get("event_date", LocalDate.class),
+            row.get("event_time", LocalTime.class),
+            row.get("remind_before_minutes", Integer.class),
+            row.get("event_type", String.class),
+            row.get("priority", String.class),
+            row.get("candidate_id", Long.class),
+            row.get("candidate_name", String.class),
+            row.get("meeting_link", String.class),
+            status,
+            createdAt == null ? null : createdAt.toInstant(ZoneOffset.UTC),
+            updatedAt == null ? null : updatedAt.toInstant(ZoneOffset.UTC)
+        );
     }
 
     private static String where(Filter filter, Map<String, Object> params) {

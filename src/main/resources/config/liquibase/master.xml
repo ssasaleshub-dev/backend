@@ -46,4 +46,5 @@
     <include file="config/liquibase/changelog/20261203000000_added_reminder_tones.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261210000000_fix_device_token_user_ids.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261210010000_notification_log_super_admin.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261211000000_notification_log_full_message.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>
