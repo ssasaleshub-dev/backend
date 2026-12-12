@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Each person's own app settings (appearance, board layout, ...), kept as JSON text per key. -->
+    <changeSet id="20261212020000-1" author="salescrm">
+        <sql>
+            CREATE TABLE IF NOT EXISTS user_setting (
+                user_login    VARCHAR(100) NOT NULL,
+                setting_key   VARCHAR(60)  NOT NULL,
+                setting_value TEXT         NOT NULL,
+                updated_at    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                PRIMARY KEY (user_login, setting_key)
+            );
+        </sql>
+    </changeSet>
+</databaseChangeLog>
