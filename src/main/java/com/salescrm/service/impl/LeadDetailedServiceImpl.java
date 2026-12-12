@@ -51,7 +51,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return getAccessScope()
             .flatMapMany(scope -> leadRepository.findAll()
                 .flatMap(this::enrichLead)
-                .filter(lead -> scope.isVisible(lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter))
+                .filter(lead -> scope.isVisible(lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
                 .sort((a, b) -> {
                     if (a.getCreatedTime() == null && b.getCreatedTime() == null) return 0;
                     if (a.getCreatedTime() == null) return 1;
@@ -66,8 +66,12 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return getAccessScope()
             .flatMap(scope -> leadRepository.findById(id)
                 .flatMap(this::enrichLead)
-                .filter(lead -> scope.canAccess(lead.getVisaType(), lead.getAssignedTo()))
+                .filter(lead -> scope.canAccess(lead.getVisaType(), lead.getAssignedTo(), createdOf(lead)))
             );
+    }
+
+    private static java.time.Instant createdOf(LeadDetailedDTO lead) {
+        return lead.getCreatedTime() != null ? lead.getCreatedTime() : lead.getCreatedAt();
     }
 
     @Override
@@ -77,7 +81,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             .flatMap(scope -> leadRepository.findById(id)
                 .flatMap(this::enrichLead)
                 .flatMap(enriched -> {
-                    if (!scope.canAccess(enriched.getVisaType(), enriched.getAssignedTo())) {
+                    if (!scope.canAccess(enriched.getVisaType(), enriched.getAssignedTo(), createdOf(enriched))) {
                         return Mono.error(new AccessDeniedException("Unauthorized to modify this lead"));
                     }
                     return leadRepository.findById(id)

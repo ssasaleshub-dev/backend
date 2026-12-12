@@ -51,4 +51,5 @@
     <include file="config/liquibase/changelog/20261212000000_visa_type_from_campaign_names.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261212010000_campaign_program.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261212020000_user_setting.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261212030000_app_setting.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

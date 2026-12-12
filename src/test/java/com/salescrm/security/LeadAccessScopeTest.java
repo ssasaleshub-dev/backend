@@ -33,6 +33,24 @@ class LeadAccessScopeTest {
     }
 
     @Test
+    void staffOnlySeeLeadsFromTheCutoffDateButAdminsSeeAll() {
+        java.time.Instant cutoff = java.time.Instant.parse("2026-12-10T18:30:00Z");
+        LeadAccessScope staff = new LeadAccessScope("ravi", Set.of(AuthoritiesConstants.WORK_VISA), cutoff);
+        LeadAccessScope admin = new LeadAccessScope("boss", Set.of(AuthoritiesConstants.ADMIN), cutoff);
+        java.time.Instant oldLead = java.time.Instant.parse("2026-12-05T10:00:00Z");
+        java.time.Instant newLead = java.time.Instant.parse("2026-12-11T03:00:00Z");
+
+        assertThat(staff.canAccess("WORK_VISA", "ravi", oldLead)).isFalse();
+        assertThat(staff.canAccess("WORK_VISA", null, newLead)).isTrue();
+        assertThat(staff.canAccess("WORK_VISA", null, cutoff)).isTrue();
+        assertThat(staff.canAccess("WORK_VISA", null, null)).isFalse();
+        assertThat(staff.isVisible("WORK_VISA", null, "ALL", oldLead)).isFalse();
+        assertThat(admin.canAccess("WORK_VISA", null, oldLead)).isTrue();
+        assertThat(admin.canAccess("WORK_VISA", null, null)).isTrue();
+        assertThat(new LeadAccessScope("ravi", Set.of(AuthoritiesConstants.WORK_VISA)).canAccess("WORK_VISA", null, oldLead)).isTrue();
+    }
+
+    @Test
     void theListFilterOnlyNarrowsForStaff() {
         LeadAccessScope work = scope("ravi", AuthoritiesConstants.WORK_VISA);
         assertThat(work.isVisible("STUDY_VISA", null, "STUDY_VISA")).isTrue();

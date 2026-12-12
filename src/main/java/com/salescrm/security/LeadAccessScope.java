@@ -1,5 +1,6 @@
 package com.salescrm.security;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Set;
 
@@ -19,8 +20,15 @@ public final class LeadAccessScope {
     private final boolean workVisa;
     private final boolean studyVisa;
     private final boolean domesticAdmission;
+    /** Staff only see leads created on or after this moment; null = no limit. Admins are never limited. */
+    private final Instant staffCutoff;
 
     public LeadAccessScope(String login, Set<String> authorities) {
+        this(login, authorities, null);
+    }
+
+    public LeadAccessScope(String login, Set<String> authorities, Instant staffCutoff) {
+        this.staffCutoff = staffCutoff;
         Set<String> auths = authorities != null ? authorities : Collections.emptySet();
         this.login = login != null ? login.trim() : "";
         this.admin = auths.contains(AuthoritiesConstants.ADMIN);
@@ -40,6 +48,25 @@ public final class LeadAccessScope {
     /** True for every signed-in user: staff are not limited to a desk or to their own leads. */
     public boolean canViewAll() {
         return admin || !login.isEmpty();
+    }
+
+    /**
+     * True when the lead's creation time is inside what this user may see. Admins see every lead;
+     * staff only see leads created on or after the cut-off date (a lead with no date is hidden then).
+     */
+    public boolean createdVisible(Instant created) {
+        if (admin || staffCutoff == null) {
+            return true;
+        }
+        return created != null && !created.isBefore(staffCutoff);
+    }
+
+    public boolean canAccess(String visaType, String assignedTo, Instant created) {
+        return createdVisible(created) && canAccess(visaType, assignedTo);
+    }
+
+    public boolean isVisible(String visaType, String assignedTo, String requestedVisaType, Instant created) {
+        return createdVisible(created) && isVisible(visaType, assignedTo, requestedVisaType);
     }
 
     /** True when this user may access a lead with the given visa type and assignee. */
