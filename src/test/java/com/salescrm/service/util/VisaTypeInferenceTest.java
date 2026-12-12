@@ -43,4 +43,11 @@ class VisaTypeInferenceTest {
         assertThat(VisaTypeInference.fromNames("SSA_LeadGen_UK_TN_12", "Network ads")).isNull();
         assertThat(VisaTypeInference.fromNames((String) null, "  ")).isNull();
     }
+
+    @Test
+    void campaignNameWinsOverAdSetName() {
+        assertThat(VisaTypeInference.fromNames("SSA_LeadGen_USA-DS_TN_12Oct26 - Copy", "SSA_AS1_WorkPro_24-32_TNCore_DS-Interest_Oct26"))
+            .isEqualTo("STUDY_VISA");
+        assertThat(VisaTypeInference.fromNames("SSA_LeadGen_UK_TN_12", "SSA_AS1_WorkPro_24-32")).isEqualTo("WORK_VISA");
+    }
 }

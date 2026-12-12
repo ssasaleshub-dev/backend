@@ -26,18 +26,26 @@ public final class VisaTypeInference {
 
     private VisaTypeInference() {}
 
-    /** The visa type the names point to, or null when they say nothing. */
+    /**
+     * The visa type the names point to, or null when they say nothing. Names are checked in the order
+     * given (campaign first), and the first name that says something wins, so an ad set called
+     * "WorkPro" cannot override a campaign called "USA-DS".
+     */
     public static String fromNames(String... names) {
-        StringBuilder all = new StringBuilder();
         for (String name : names) {
-            if (name != null && !name.isBlank()) {
-                all.append(' ').append(name.toLowerCase(Locale.ROOT));
+            String type = fromName(name);
+            if (type != null) {
+                return type;
             }
         }
-        String text = all.toString().trim();
-        if (text.isEmpty()) {
+        return null;
+    }
+
+    private static String fromName(String name) {
+        if (name == null || name.isBlank()) {
             return null;
         }
+        String text = name.toLowerCase(Locale.ROOT).trim();
         if (WORK.matcher(text).find()) {
             return WORK_VISA;
         }
