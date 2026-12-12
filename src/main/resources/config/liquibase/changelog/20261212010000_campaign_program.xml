@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Which program (work visa, USA visa, LLB, MBA, ...) an admin has set for a Meta campaign.
+        Meta never says this itself, so new leads from a mapped campaign take this program.
+    -->
+    <changeSet id="20261212010000-1" author="salescrm">
+        <sql>
+            CREATE TABLE IF NOT EXISTS campaign_program (
+                campaign_id BIGINT PRIMARY KEY REFERENCES campaign(id) ON DELETE CASCADE,
+                visa_type   VARCHAR(40) NOT NULL,
+                updated_by  VARCHAR(100),
+                updated_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+            );
+        </sql>
+    </changeSet>
+</databaseChangeLog>

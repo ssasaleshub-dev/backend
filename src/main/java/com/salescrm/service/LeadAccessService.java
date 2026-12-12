@@ -41,7 +41,7 @@ public class LeadAccessService {
             return Mono.just(false);
         }
         return currentScope().flatMap(scope -> {
-            if (scope.isAdmin()) {
+            if (scope.canViewAll()) {
                 return Mono.just(true);
             }
             return preferenceRepository
@@ -68,7 +68,7 @@ public class LeadAccessService {
             return Mono.error(new AccessDeniedException("A lead is required"));
         }
         return currentScope().flatMap(scope -> {
-            if (scope.isAdmin()) {
+            if (scope.canViewAll()) {
                 return Mono.<Void>empty();
             }
             return preferenceRepository

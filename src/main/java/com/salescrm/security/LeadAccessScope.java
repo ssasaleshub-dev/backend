@@ -6,11 +6,11 @@ import java.util.Set;
 /**
  * Which leads the current user may see or change.
  * <ul>
- *   <li>Admin: every lead (an optional visa-type filter narrows the list).</li>
- *   <li>Desk staff (work visa, study visa, domestic college admission): leads of their desk's
- *       visa type, plus any lead assigned to them.</li>
- *   <li>Anyone else (no desk role, or not logged in): only leads assigned to them.</li>
+ *   <li>Every signed-in staff member (admin or not): every lead. An optional visa-type filter
+ *       only narrows the list.</li>
+ *   <li>Not signed in: no leads.</li>
  * </ul>
+ * Desk roles no longer limit which leads are shown; admin-only actions still use {@link #isAdmin()}.
  */
 public final class LeadAccessScope {
 
@@ -37,6 +37,11 @@ public final class LeadAccessScope {
         return admin;
     }
 
+    /** True for every signed-in user: staff are not limited to a desk or to their own leads. */
+    public boolean canViewAll() {
+        return admin || !login.isEmpty();
+    }
+
     /** True when this user may access a lead with the given visa type and assignee. */
     public boolean canAccess(String visaType, String assignedTo) {
         return isVisible(visaType, assignedTo, null);
@@ -49,21 +54,10 @@ public final class LeadAccessScope {
     public boolean isVisible(String visaType, String assignedTo, String requestedVisaType) {
         boolean filtered = requestedVisaType != null && !requestedVisaType.isBlank() && !"ALL".equalsIgnoreCase(requestedVisaType);
 
-        if (admin) {
-            return !filtered || matchesVisaType(visaType, requestedVisaType);
-        }
-
-        boolean assignedToMe = !login.isEmpty() && login.equalsIgnoreCase(assignedTo != null ? assignedTo.trim() : null);
-        boolean inMyDesk =
-            (workVisa && matchesVisaType(visaType, "WORK_VISA")) ||
-            (studyVisa && matchesVisaType(visaType, "STUDY_VISA")) ||
-            (domesticAdmission && matchesVisaType(visaType, "DOMESTIC_COLLEGE_ADMISSION"));
-
-        if (!assignedToMe && !inMyDesk) {
+        if (!canViewAll()) {
             return false;
         }
-        // A counselor's own assigned leads stay visible regardless of the desk filter
-        return assignedToMe || !filtered || matchesVisaType(visaType, requestedVisaType);
+        return !filtered || matchesVisaType(visaType, requestedVisaType);
     }
 
     public static boolean matchesVisaType(String actual, String target) {
@@ -73,6 +67,9 @@ public final class LeadAccessScope {
         if (a.equals(t)) return true;
         if (t.contains("WORK") && a.contains("WORK")) return true;
         if (t.contains("STUDY") && (a.contains("STUDY") || a.contains("STUDENT"))) return true;
+        // LLB and MBA are their own lists, even though both sit under the college-admission desk
+        if (t.contains("LLB")) return a.contains("LLB");
+        if (t.contains("MBA")) return a.contains("MBA");
         return (
             (t.contains("DOMESTIC") || t.contains("COLLEGE") || t.contains("ADMISSION")) &&
             (a.contains("DOMESTIC") || a.contains("COLLEGE") || a.contains("ADMISSION"))

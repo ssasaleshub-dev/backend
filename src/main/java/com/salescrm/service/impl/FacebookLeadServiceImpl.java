@@ -1,5 +1,6 @@
 package com.salescrm.service.impl;
 
+import com.salescrm.service.util.VisaTypeInference;
 import com.salescrm.config.FacebookProperties;
 import com.salescrm.domain.*;
 import com.salescrm.domain.enumeration.LeadStatus;
@@ -494,6 +495,30 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
         return leadRepository.save(newLead);
     }
 
+    /** The form's own answer when it has one, otherwise worked out from the campaign / ad set / ad / form names. */
+    private static String visaTypeFor(ExcelLeadRowDTO row) {
+        String asked = row.getVisaType();
+        if (asked != null && !asked.isBlank()) {
+            return asked;
+        }
+        return VisaTypeInference.fromNames(row.getCampaignName(), row.getAdsetName(), row.getAdName(), row.getFormName());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.CampaignProgramService campaignProgramService;
+
+    /** An admin's program for this Meta campaign wins; then the form answer; then the names. */
+    private Mono<String> visaTypeForAsync(ExcelLeadRowDTO row) {
+        Mono<String> fallback = Mono.fromSupplier(() -> {
+            String vt = visaTypeFor(row);
+            return vt == null || vt.isBlank() ? "WORK_VISA" : vt;
+        });
+        if (campaignProgramService == null) {
+            return fallback;
+        }
+        return campaignProgramService.visaTypeForExternalId(row.getCampaignId()).switchIfEmpty(fallback);
+    }
+
     private Mono<Lead> savePreference(ExcelLeadRowDTO row, Lead lead) {
         if (lead == null || lead.getId() == null) {
             return Mono.justOrEmpty(lead);
@@ -503,7 +528,6 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
             .switchIfEmpty(Mono.defer(() -> {
                 LeadPreference pref = new LeadPreference();
                 pref.setLead(lead);
-                pref.setVisaType(row.getVisaType());
                 pref.setAge(row.getAge());
                 pref.setEducationalQualification(row.getEducationalQualification());
                 pref.setAreYouInterested(row.getAreYouInterested());
@@ -516,7 +540,10 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
                 pref.setPurchaseTimeline(row.getPlanningToBuy());
                 pref.setCreatedAt(Instant.now());
 
-                return leadPreferenceRepository.save(pref);
+                return visaTypeForAsync(row).flatMap(vt -> {
+                    pref.setVisaType(vt);
+                    return leadPreferenceRepository.save(pref);
+                });
             }))
             .thenReturn(lead);
     }
@@ -619,7 +646,9 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
             data.put("externalId", savedLead.getExternalId() != null ? savedLead.getExternalId() : "");
             data.put("candidateName", name);
             data.put("phoneNumber", phone);
-            data.put("route", "/leads");
+            data.put("referenceId", savedLead.getId() != null ? savedLead.getId().toString() : "");
+            data.put("referenceType", "LEAD");
+            data.put("route", savedLead.getId() != null ? "/leads/" + savedLead.getId() : "/leads");
 
             if (pushNotificationService != null) {
                 pushNotificationService.sendPushNotificationToAll(title, body, data);

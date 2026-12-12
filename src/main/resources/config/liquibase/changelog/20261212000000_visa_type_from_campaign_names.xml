@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Meta lead forms never carry a visa type, so every lead was saved as WORK_VISA (the column default).
+        Work the type out from the campaign / ad set / ad / form names, the same rule as
+        VisaTypeInference. Only leads still marked WORK_VISA (or empty) are touched, and only when the
+        names clearly say something else, so nothing a person set by hand is overwritten.
+    -->
+    <changeSet id="20261212000000-1" author="salescrm">
+        <sql splitStatements="false">
+            UPDATE lead_preference lp
+            SET visa_type = x.inferred
+            FROM (
+                SELECT l.id AS lead_id,
+                       CASE
+                           WHEN n.names ~ '(^|[^a-z])(work|employ|job)' THEN 'WORK_VISA'
+                           WHEN n.names ~ '(^|[^a-z])(study|student|usa)([^a-z]|$)' THEN 'STUDY_VISA'
+                           WHEN n.names ~ '(^|[^a-z])llb' THEN 'LLB_ADMISSION'
+                           WHEN n.names ~ '(^|[^a-z])mba' THEN 'MBA_ADMISSION'
+                           WHEN n.names ~ '(^|[^a-z])(domestic|college|admission)' THEN 'DOMESTIC_COLLEGE_ADMISSION'
+                       END AS inferred
+                FROM lead l
+                LEFT JOIN ad a ON a.id = l.ad_id
+                LEFT JOIN ad_set s ON s.id = a.ad_set_id
+                LEFT JOIN campaign c ON c.id = s.campaign_id
+                LEFT JOIN lead_form f ON f.id = l.lead_form_id
+                CROSS JOIN LATERAL (
+                    SELECT lower(concat_ws(' ', c.name, s.name, a.name, f.name)) AS names
+                ) n
+            ) x
+            WHERE lp.lead_id = x.lead_id
+              AND x.inferred IS NOT NULL
+              AND (lp.visa_type IS NULL OR lp.visa_type = 'WORK_VISA')
+              AND lp.visa_type IS DISTINCT FROM x.inferred;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

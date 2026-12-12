@@ -188,12 +188,9 @@ class EventResourceTest {
     }
 
     @Test
-    void staffCanManageCandidateReminderForLeadInTheirDesk() {
+    void staffCanManageCandidateReminderForAnyLead() {
         UUID eventId = UUID.randomUUID();
-        LeadPreference pref = new LeadPreference();
-        pref.setVisaType("WORK_VISA");
         when(crmEventService.getEventById(eq(eventId))).thenReturn(Mono.just(event(eventId, "counselor2", 42L)));
-        when(leadPreferenceRepository.findOneByLeadId(42L)).thenReturn(Mono.just(pref));
         when(crmEventService.deleteEvent(eq(eventId))).thenReturn(Mono.empty());
 
         ResponseEntity<Void> response = as(eventResource.deleteEvent(eventId), "counselor1", AuthoritiesConstants.WORK_VISA).block();

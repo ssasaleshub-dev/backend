@@ -48,4 +48,6 @@
     <include file="config/liquibase/changelog/20261210010000_notification_log_super_admin.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261211000000_notification_log_full_message.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261211010000_device_token_cleanup.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261212000000_visa_type_from_campaign_names.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261212010000_campaign_program.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>
