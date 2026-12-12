@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Re-sort old leads with the corrected rule: the campaign name is read first and an ad set name
+        (for example "WorkPro") can no longer override it. Only leads still marked WORK_VISA (or empty)
+        are touched, and campaigns an admin set a Program for are skipped, so nothing chosen by hand changes.
+    -->
+    <changeSet id="20261212040000-1" author="salescrm">
+        <sql splitStatements="false">
+            UPDATE lead_preference lp
+            SET visa_type = x.inferred
+            FROM (
+                SELECT l.id AS lead_id,
+                       COALESCE(
+                           CASE WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])(work|employ|job)' THEN 'WORK_VISA'
+                                WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])(study|student|usa)([^a-z]|$)' THEN 'STUDY_VISA'
+                                WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])llb' THEN 'LLB_ADMISSION'
+                                WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])mba' THEN 'MBA_ADMISSION'
+                                WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])(domestic|college|admission)' THEN 'DOMESTIC_COLLEGE_ADMISSION' END,
+                           CASE WHEN lower(coalesce(s.name,'')) ~ '(^|[^a-z])(work|employ|job)' THEN 'WORK_VISA'
+                                WHEN lower(coalesce(s.name,'')) ~ '(^|[^a-z])(study|student|usa)([^a-z]|$)' THEN 'STUDY_VISA'
+                                WHEN lower(coalesce(s.name,'')) ~ '(^|[^a-z])llb' THEN 'LLB_ADMISSION'
+                                WHEN lower(coalesce(s.name,'')) ~ '(^|[^a-z])mba' THEN 'MBA_ADMISSION'
+                                WHEN lower(coalesce(s.name,'')) ~ '(^|[^a-z])(domestic|college|admission)' THEN 'DOMESTIC_COLLEGE_ADMISSION' END,
+                           CASE WHEN lower(coalesce(a.name,'')) ~ '(^|[^a-z])(work|employ|job)' THEN 'WORK_VISA'
+                                WHEN lower(coalesce(a.name,'')) ~ '(^|[^a-z])(study|student|usa)([^a-z]|$)' THEN 'STUDY_VISA'
+                                WHEN lower(coalesce(a.name,'')) ~ '(^|[^a-z])llb' THEN 'LLB_ADMISSION'
+                                WHEN lower(coalesce(a.name,'')) ~ '(^|[^a-z])mba' THEN 'MBA_ADMISSION'
+                                WHEN lower(coalesce(a.name,'')) ~ '(^|[^a-z])(domestic|college|admission)' THEN 'DOMESTIC_COLLEGE_ADMISSION' END,
+                           CASE WHEN lower(coalesce(f.name,'')) ~ '(^|[^a-z])(work|employ|job)' THEN 'WORK_VISA'
+                                WHEN lower(coalesce(f.name,'')) ~ '(^|[^a-z])(study|student|usa)([^a-z]|$)' THEN 'STUDY_VISA'
+                                WHEN lower(coalesce(f.name,'')) ~ '(^|[^a-z])llb' THEN 'LLB_ADMISSION'
+                                WHEN lower(coalesce(f.name,'')) ~ '(^|[^a-z])mba' THEN 'MBA_ADMISSION'
+                                WHEN lower(coalesce(f.name,'')) ~ '(^|[^a-z])(domestic|college|admission)' THEN 'DOMESTIC_COLLEGE_ADMISSION' END
+                       ) AS inferred
+                FROM lead l
+                LEFT JOIN ad a ON a.id = l.ad_id
+                LEFT JOIN ad_set s ON s.id = a.ad_set_id
+                LEFT JOIN campaign c ON c.id = s.campaign_id
+                LEFT JOIN lead_form f ON f.id = l.lead_form_id
+                WHERE NOT EXISTS (SELECT 1 FROM campaign_program cp WHERE cp.campaign_id = c.id)
+            ) x
+            WHERE lp.lead_id = x.lead_id
+              AND x.inferred IS NOT NULL
+              AND (lp.visa_type IS NULL OR lp.visa_type = 'WORK_VISA')
+              AND lp.visa_type IS DISTINCT FROM x.inferred;
+        </sql>
+    </changeSet>
+</databaseChangeLog>
