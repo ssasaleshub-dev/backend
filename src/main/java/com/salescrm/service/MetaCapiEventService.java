@@ -18,13 +18,13 @@ public class MetaCapiEventService {
         this.db = db;
     }
 
-    /** True when this lead already has this stage event sent to Meta (stops duplicates). */
+    /** True when this lead already has this stage event sent, waiting or about to be retried (stops duplicates). */
     public Mono<Boolean> alreadySent(Long leadId, String eventName) {
         if (leadId == null) {
             return Mono.just(false);
         }
         return db
-            .sql("SELECT 1 AS x FROM meta_capi_event WHERE lead_id = :l AND event_name = :e AND status = 'SENT' LIMIT 1")
+            .sql("SELECT 1 AS x FROM meta_capi_event WHERE lead_id = :l AND event_name = :e AND NOT (status = 'FAILED' AND next_retry_at IS NULL) LIMIT 1")
             .bind("l", leadId)
             .bind("e", eventName)
             .map((row, meta) -> 1)
@@ -69,7 +69,7 @@ public class MetaCapiEventService {
     /** Failed events whose retry time has come. */
     public Flux<Map<String, Object>> dueForRetry() {
         return db
-            .sql("SELECT id, payload FROM meta_capi_event WHERE status = 'FAILED' AND next_retry_at IS NOT NULL AND next_retry_at <= now() ORDER BY id LIMIT 50")
+            .sql("SELECT id, payload FROM meta_capi_event WHERE (status = 'FAILED' AND next_retry_at IS NOT NULL AND next_retry_at <= now()) OR (status = 'PENDING' AND created_at < now() - interval '10 minutes') ORDER BY id LIMIT 50")
             .fetch()
             .all();
     }
