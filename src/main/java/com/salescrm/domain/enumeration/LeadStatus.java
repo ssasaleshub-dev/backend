@@ -7,6 +7,7 @@ public enum LeadStatus {
     CREATED,
     CONTACTED,
     QUALIFIED,
+    COUNSELLING_COMPLETED,
     PROPOSAL_SENT,
     NEGOTIATION,
     CONVERTED,

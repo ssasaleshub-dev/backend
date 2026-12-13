@@ -835,11 +835,12 @@ public class CrmEmailServiceImpl implements CrmEmailService {
             case "CREATED" -> "New Inquiries";
             case "CONTACTED" -> "Contacted";
             case "QUALIFIED" -> "Qualified";
-            case "PROPOSAL_SENT" -> "Proposal Sent";
-            case "NEGOTIATION" -> "Negotiation";
-            case "CONVERTED" -> "Converted";
-            case "WON" -> "Enrolled / Won";
-            case "LOST" -> "Disqualified / Lost";
+            case "COUNSELLING_COMPLETED" -> "Counselling Completed";
+            case "PROPOSAL_SENT" -> "Documents Received";
+            case "NEGOTIATION" -> "Application Started";
+            case "CONVERTED" -> "Admission Confirmed";
+            case "WON" -> "Visa Success";
+            case "LOST" -> "Lost";
             default -> raw;
         };
     }

@@ -201,7 +201,7 @@ public class WeeklyReportService {
                     if (st != null) {
                         switch (st) {
                             case CONTACTED -> contacted++;
-                            case QUALIFIED, PROPOSAL_SENT, NEGOTIATION -> {
+                            case QUALIFIED, COUNSELLING_COMPLETED, PROPOSAL_SENT, NEGOTIATION -> {
                                 contacted++;
                                 qualified++;
                             }

@@ -45,10 +45,11 @@ public class MetaConversionsClient {
             case CREATED -> "Lead";
             case CONTACTED -> "Contacted";
             case QUALIFIED -> "Qualified";
-            case PROPOSAL_SENT -> "Proposal Sent";
-            case NEGOTIATION -> "Negotiation";
-            case CONVERTED -> "Converted";
-            case WON -> "Won";
+            case COUNSELLING_COMPLETED -> "Counselling Completed";
+            case PROPOSAL_SENT -> "Documents Received";
+            case NEGOTIATION -> "Application Started";
+            case CONVERTED -> "Admission Confirmed";
+            case WON -> "Visa Success";
             case LOST -> "Lost";
         };
     }

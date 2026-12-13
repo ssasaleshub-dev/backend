@@ -44,6 +44,8 @@ services:
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
       GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
       GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-https://ssasaleshub.cloud/api/integrations/google/callback}"
+      META_CAPI_ACCESS_TOKEN: "${META_CAPI_ACCESS_TOKEN:-}"
+      META_CAPI_DATASET_ID: "${META_CAPI_DATASET_ID:-1377483531227746}"
     ports:
       - "8080:8080"
     healthcheck:
