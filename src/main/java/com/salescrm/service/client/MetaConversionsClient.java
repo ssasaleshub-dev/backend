@@ -1,6 +1,8 @@
 package com.salescrm.service.client;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.salescrm.config.MetaCapiProperties;
+import com.salescrm.service.MetaCapiEventService;
 import com.salescrm.domain.enumeration.LeadStatus;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,6 +19,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
 /**
@@ -30,9 +33,12 @@ public class MetaConversionsClient {
 
     private final MetaCapiProperties properties;
     private final WebClient webClient;
+    private final MetaCapiEventService eventLog;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public MetaConversionsClient(MetaCapiProperties properties, WebClient.Builder builder) {
+    public MetaConversionsClient(MetaCapiProperties properties, WebClient.Builder builder, MetaCapiEventService eventLog) {
         this.properties = properties;
+        this.eventLog = eventLog;
         this.webClient = builder.baseUrl(properties.getBaseUrl()).build();
     }
 
@@ -82,9 +88,10 @@ public class MetaConversionsClient {
     }
 
     /**
-     * Sends one stage change. Does nothing when the token is not set or when there is nothing to match the person with.
+     * Sends one stage change and keeps a record of it. Does nothing when the token is not set, when there is nothing
+     * to match the person with, or when Meta already has this stage for this lead.
      */
-    public Mono<Void> sendStageChange(LeadStatus status, String metaLeadId, String phone, String email) {
+    public Mono<Void> sendStageChange(Long leadId, LeadStatus status, String metaLeadId, String phone, String email) {
         if (!properties.isEnabled()) {
             return Mono.empty();
         }
@@ -103,6 +110,7 @@ public class MetaConversionsClient {
             return Mono.empty();
         }
 
+        String name = eventName(status);
         Map<String, Object> customData = new HashMap<>();
         customData.put("event_source", "crm");
         customData.put("lead_event_source", properties.getLeadEventSource());
@@ -110,26 +118,58 @@ public class MetaConversionsClient {
         Map<String, Object> event = new HashMap<>();
         event.put("action_source", "system_generated");
         event.put("custom_data", customData);
-        event.put("event_name", eventName(status));
+        event.put("event_name", name);
         event.put("event_time", Instant.now().getEpochSecond());
         event.put("user_data", userData);
 
-        List<Map<String, Object>> data = new ArrayList<>();
-        data.add(event);
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(Map.of("data", List.of(event)));
+        } catch (Exception e) {
+            LOG.warn("Meta CAPI: could not build '{}': {}", name, e.getMessage());
+            return Mono.empty();
+        }
 
+        return eventLog
+            .alreadySent(leadId, name)
+            .flatMap(sent -> {
+                if (sent) {
+                    LOG.debug("Meta CAPI: '{}' already sent for lead {}, skipping", name, leadId);
+                    return Mono.<Void>empty();
+                }
+                return eventLog.record(leadId, name, body).flatMap(id -> post(id, name, body));
+            })
+            .onErrorResume(e -> {
+                LOG.warn("Meta CAPI: could not record '{}': {}", name, e.getMessage());
+                return Mono.empty();
+            });
+    }
+
+    /** Sends a saved event again (used by the retry job and the Retry buttons). */
+    public Mono<Void> resend(Long id, String body) {
+        if (!properties.isEnabled()) {
+            return Mono.empty();
+        }
+        return post(id, "retry", body);
+    }
+
+    private Mono<Void> post(Long id, String name, String body) {
         return webClient
             .post()
             .uri("/{version}/{dataset}/events?access_token={token}", properties.getApiVersion(), properties.getDatasetId(), properties.getAccessToken())
             .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-            .bodyValue(Map.of("data", data))
+            .bodyValue(body)
             .retrieve()
             .toBodilessEntity()
             .timeout(Duration.ofSeconds(10))
-            .doOnSuccess(r -> LOG.info("Meta CAPI: sent '{}' for a lead", eventName(status)))
-            .onErrorResume(e -> {
-                LOG.warn("Meta CAPI: could not send '{}': {}", eventName(status), e.getMessage());
-                return Mono.empty();
+            .flatMap(r -> {
+                LOG.info("Meta CAPI: sent '{}' (event {})", name, id);
+                return eventLog.markSent(id);
             })
-            .then();
+            .onErrorResume(e -> {
+                String reason = e instanceof WebClientResponseException w ? w.getStatusCode() + " " + w.getResponseBodyAsString() : e.getMessage();
+                LOG.warn("Meta CAPI: could not send '{}' (event {}): {}", name, id, reason);
+                return eventLog.markFailed(id, reason);
+            });
     }
 }

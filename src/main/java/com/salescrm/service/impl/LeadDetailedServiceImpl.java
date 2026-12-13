@@ -26,19 +26,22 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     private final AdSetRepository adSetRepository;
     private final CampaignRepository campaignRepository;
     private final LeadAccessService leadAccessService;
+    private final com.salescrm.service.client.MetaConversionsClient metaConversionsClient;
 
     public LeadDetailedServiceImpl(
         LeadRepository leadRepository,
         LeadPreferenceRepository preferenceRepository,
         AdSetRepository adSetRepository,
         CampaignRepository campaignRepository,
-        LeadAccessService leadAccessService
+        LeadAccessService leadAccessService,
+        com.salescrm.service.client.MetaConversionsClient metaConversionsClient
     ) {
         this.leadRepository = leadRepository;
         this.preferenceRepository = preferenceRepository;
         this.adSetRepository = adSetRepository;
         this.campaignRepository = campaignRepository;
         this.leadAccessService = leadAccessService;
+        this.metaConversionsClient = metaConversionsClient;
     }
 
     @Override
@@ -93,7 +96,15 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
                             }
                             return leadRepository.save(lead);
                         })
-                        .flatMap(this::enrichLead);
+                        .flatMap(this::enrichLead)
+                        .doOnNext(dto -> {
+                            // Tell Meta about the new stage in the background; a failure here never blocks the user
+                            if (dto.getStatus() != null) {
+                                metaConversionsClient
+                                    .sendStageChange(dto.getId(), dto.getStatus(), dto.getExternalId(), dto.getPhoneNumber(), dto.getEmail())
+                                    .subscribe();
+                            }
+                        });
                 })
             );
     }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Every lead stage change sent (or tried) to Meta Conversions API: used for the Meta Tracking page and for retries. -->
+    <changeSet id="20261213000000-1" author="salescrm">
+        <sql>
+            CREATE TABLE IF NOT EXISTS meta_capi_event (
+                id            BIGSERIAL PRIMARY KEY,
+                lead_id       BIGINT,
+                event_name    VARCHAR(60) NOT NULL,
+                status        VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+                attempts      INTEGER NOT NULL DEFAULT 0,
+                last_error    TEXT,
+                payload       TEXT NOT NULL,
+                created_at    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                sent_at       TIMESTAMP WITH TIME ZONE,
+                next_retry_at TIMESTAMP WITH TIME ZONE
+            );
+            CREATE INDEX IF NOT EXISTS idx_meta_capi_event_status ON meta_capi_event (status, next_retry_at);
+            CREATE INDEX IF NOT EXISTS idx_meta_capi_event_lead ON meta_capi_event (lead_id, event_name);
+        </sql>
+    </changeSet>
+</databaseChangeLog>
