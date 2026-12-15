@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.salescrm.config.GeminiProperties;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -89,24 +91,49 @@ public class GeminiClient {
         return call(body);
     }
 
+    /** Models tried in order when the first one is busy or not available. */
+    private static final List<String> FALLBACK_MODELS =
+        List.of("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite");
+
+    private List<String> modelsToTry() {
+        Set<String> out = new LinkedHashSet<>();
+        for (String m : properties.getModel().split(",")) {
+            if (!m.isBlank()) {
+                out.add(m.trim());
+            }
+        }
+        out.addAll(FALLBACK_MODELS);
+        return new ArrayList<>(out);
+    }
+
+    /** Tries each model one after another and uses the first one that answers. */
     private Mono<String> call(Map<String, Object> body) {
+        Mono<String> chain = Mono.error(new IllegalStateException("assistant-failed"));
+        List<String> models = modelsToTry();
+        for (int i = models.size() - 1; i >= 0; i--) {
+            Mono<String> next = chain;
+            chain = callModel(models.get(i), body).onErrorResume(e -> next);
+        }
+        return chain;
+    }
+
+    private Mono<String> callModel(String model, Map<String, Object> body) {
         return webClient
             .post()
-            .uri("/v1beta/models/{model}:generateContent", properties.getModel())
+            .uri("/v1beta/models/{model}:generateContent", model)
             .header("x-goog-api-key", properties.getApiKey())
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(body)
             .retrieve()
             .bodyToMono(JsonNode.class)
-            .timeout(Duration.ofSeconds(30))
+            .timeout(Duration.ofSeconds(12))
             .map(GeminiClient::extractText)
-            .onErrorMap(e -> {
+            .doOnError(e -> {
                 if (e instanceof WebClientResponseException w) {
-                    LOG.warn("Gemini request failed: HTTP {}", w.getStatusCode().value());
+                    LOG.warn("Gemini model {} failed: HTTP {}", model, w.getStatusCode().value());
                 } else {
-                    LOG.warn("Gemini request failed: {}", e.toString());
+                    LOG.warn("Gemini model {} failed: {}", model, e.toString());
                 }
-                return new IllegalStateException("assistant-failed");
             });
     }
 
