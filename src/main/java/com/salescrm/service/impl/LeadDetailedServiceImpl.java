@@ -52,16 +52,43 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     @Override
     public Flux<LeadDetailedDTO> findAllDetailed(String visaTypeFilter) {
         return getAccessScope()
-            .flatMapMany(scope -> leadRepository.findAll()
-                .flatMap(this::enrichLead)
+            .flatMapMany(scope -> loadLookups().flatMapMany(lk -> leadRepository.findAll()
+                .map(lead -> lk.build(lead))
                 .filter(lead -> scope.isVisible(lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
                 .sort((a, b) -> {
                     if (a.getCreatedTime() == null && b.getCreatedTime() == null) return 0;
                     if (a.getCreatedTime() == null) return 1;
                     if (b.getCreatedTime() == null) return -1;
                     return b.getCreatedTime().compareTo(a.getCreatedTime());
-                })
+                }))
             );
+    }
+
+    /** Preferences, ad sets and campaigns are read once for the whole list instead of once per lead. */
+    private final class Lookups {
+        final java.util.Map<Long, LeadPreference> prefs;
+        final java.util.Map<Long, AdSet> adSets;
+        final java.util.Map<Long, Campaign> campaigns;
+
+        Lookups(java.util.Map<Long, LeadPreference> prefs, java.util.Map<Long, AdSet> adSets, java.util.Map<Long, Campaign> campaigns) {
+            this.prefs = prefs;
+            this.adSets = adSets;
+            this.campaigns = campaigns;
+        }
+
+        LeadDetailedDTO build(Lead lead) {
+            AdSet adSet = lead.getAd() != null && lead.getAd().getAdSetId() != null ? adSets.get(lead.getAd().getAdSetId()) : null;
+            Campaign camp = adSet != null && adSet.getCampaignId() != null ? campaigns.get(adSet.getCampaignId()) : null;
+            return buildDto(lead, prefs.get(lead.getId()), adSet, camp);
+        }
+    }
+
+    private Mono<Lookups> loadLookups() {
+        return Mono.zip(
+            preferenceRepository.findAll().filter(p -> p.getLeadId() != null).collectMap(LeadPreference::getLeadId),
+            adSetRepository.findAll().collectMap(AdSet::getId),
+            campaignRepository.findAll().collectMap(Campaign::getId)
+        ).map(t -> new Lookups(t.getT1(), t.getT2(), t.getT3()));
     }
 
     @Override
@@ -136,6 +163,24 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     }
 
     private Mono<LeadDetailedDTO> enrichLead(Lead lead) {
+        Long adSetId = lead.getAd() != null ? lead.getAd().getAdSetId() : null;
+        Mono<java.util.Optional<LeadPreference>> prefMono = preferenceRepository
+            .findOneByLeadId(lead.getId())
+            .map(java.util.Optional::of)
+            .defaultIfEmpty(java.util.Optional.empty());
+        Mono<java.util.Optional<AdSet>> adSetMono = adSetId == null
+            ? Mono.just(java.util.Optional.<AdSet>empty())
+            : adSetRepository.findById(adSetId).map(java.util.Optional::of).defaultIfEmpty(java.util.Optional.empty());
+        return Mono.zip(prefMono, adSetMono).flatMap(t -> {
+            AdSet adSet = t.getT2().orElse(null);
+            Mono<java.util.Optional<Campaign>> campMono = adSet != null && adSet.getCampaignId() != null
+                ? campaignRepository.findById(adSet.getCampaignId()).map(java.util.Optional::of).defaultIfEmpty(java.util.Optional.empty())
+                : Mono.just(java.util.Optional.<Campaign>empty());
+            return campMono.map(c -> buildDto(lead, t.getT1().orElse(null), adSet, c.orElse(null)));
+        });
+    }
+
+    private LeadDetailedDTO buildDto(Lead lead, LeadPreference pref, AdSet adSet, Campaign camp) {
         LeadDetailedDTO dto = new LeadDetailedDTO();
         dto.setId(lead.getId());
         dto.setExternalId(lead.getExternalId());
@@ -165,73 +210,60 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             dto.setLeadFormExternalId(form.getExternalId());
         }
 
-        Mono<Void> adHierarchyMono = Mono.empty();
         if (lead.getAd() != null) {
             Ad ad = lead.getAd();
             dto.setAdId(ad.getId());
             dto.setAdName(ad.getName());
             dto.setAdExternalId(ad.getExternalId());
-
-            if (ad.getAdSetId() != null) {
-                adHierarchyMono = adSetRepository.findById(ad.getAdSetId())
-                    .flatMap(adSet -> {
-                        dto.setAdSetId(adSet.getId());
-                        dto.setAdSetName(adSet.getName());
-                        dto.setAdSetExternalId(adSet.getExternalId());
-
-                        if (adSet.getCampaignId() != null) {
-                            return campaignRepository.findById(adSet.getCampaignId())
-                                .doOnNext(camp -> {
-                                    dto.setCampaignId(camp.getId());
-                                    dto.setCampaignName(camp.getName());
-                                    dto.setCampaignExternalId(camp.getExternalId());
-                                })
-                                .then();
-                        }
-                        return Mono.empty();
-                    });
-            }
+        }
+        if (adSet != null) {
+            dto.setAdSetId(adSet.getId());
+            dto.setAdSetName(adSet.getName());
+            dto.setAdSetExternalId(adSet.getExternalId());
+        }
+        if (camp != null) {
+            dto.setCampaignId(camp.getId());
+            dto.setCampaignName(camp.getName());
+            dto.setCampaignExternalId(camp.getExternalId());
         }
 
-        Mono<Void> prefMono = preferenceRepository.findOneByLeadId(lead.getId())
-            .doOnNext(p -> {
-                dto.setPreferenceId(p.getId());
-                dto.setVisaType(p.getVisaType());
-                dto.setAge(p.getAge());
-                dto.setEducationalQualification(p.getEducationalQualification());
-                dto.setAreYouInterested(p.getAreYouInterested());
-                dto.setAreYouWorking(p.getAreYouWorking());
-                dto.setLeadConfirm(p.getLeadConfirm());
-                dto.setAssignedTo(p.getAssignedTo());
+        if (pref != null) {
+            dto.setPreferenceId(pref.getId());
+            dto.setVisaType(pref.getVisaType());
+            dto.setAge(pref.getAge());
+            dto.setEducationalQualification(pref.getEducationalQualification());
+            dto.setAreYouInterested(pref.getAreYouInterested());
+            dto.setAreYouWorking(pref.getAreYouWorking());
+            dto.setLeadConfirm(pref.getLeadConfirm());
+            dto.setAssignedTo(pref.getAssignedTo());
 
-                // Financial settlement profile
-                String rawBudget = p.getBudgetRange();
-                boolean isScore = rawBudget != null && (
-                    rawBudget.contains("%") ||
-                    rawBudget.toLowerCase().contains("cgpa") ||
-                    rawBudget.toLowerCase().contains("gpa")
-                );
+            // Financial settlement profile
+            String rawBudget = pref.getBudgetRange();
+            boolean isScore = rawBudget != null && (
+                rawBudget.contains("%") ||
+                rawBudget.toLowerCase().contains("cgpa") ||
+                rawBudget.toLowerCase().contains("gpa")
+            );
 
-                if (isScore) {
-                    // Legacy record stored CGPA inside budget_range; rescue it into score
-                    String cleanedScore = rawBudget.replace("_", " ").trim();
-                    dto.setStudentPercentage(cleanedScore);
-                    dto.setCgpa(cleanedScore);
-                    dto.setBudgetRange(null);
-                    dto.setClientBudget(null);
-                } else {
-                    dto.setBudgetRange(rawBudget);
-                    dto.setClientBudget(rawBudget);
-                }
+            if (isScore) {
+                // Legacy record stored CGPA inside budget_range; rescue it into score
+                String cleanedScore = rawBudget.replace("_", " ").trim();
+                dto.setStudentPercentage(cleanedScore);
+                dto.setCgpa(cleanedScore);
+                dto.setBudgetRange(null);
+                dto.setClientBudget(null);
+            } else {
+                dto.setBudgetRange(rawBudget);
+                dto.setClientBudget(rawBudget);
+            }
 
-                String pStatus = p.getPaymentStatus() != null && !p.getPaymentStatus().isBlank() ? p.getPaymentStatus() : "UNPAID";
-                dto.setPaymentStatus(pStatus);
-                dto.setPaymentDetails(p.getPaymentDetails());
+            String pStatus = pref.getPaymentStatus() != null && !pref.getPaymentStatus().isBlank() ? pref.getPaymentStatus() : "UNPAID";
+            dto.setPaymentStatus(pStatus);
+            dto.setPaymentDetails(pref.getPaymentDetails());
 
-                dto.setPurchaseTimeline(p.getPurchaseTimeline());
-                dto.setClosingDate(p.getPurchaseTimeline());
-            })
-            .then();
+            dto.setPurchaseTimeline(pref.getPurchaseTimeline());
+            dto.setClosingDate(pref.getPurchaseTimeline());
+        }
 
         // Extract student percentage / CGPA from candidate notes if present
         if (lead.getNotes() != null) {
@@ -245,6 +277,6 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             }
         }
 
-        return Mono.when(adHierarchyMono, prefMono).thenReturn(dto);
+        return dto;
     }
 }
