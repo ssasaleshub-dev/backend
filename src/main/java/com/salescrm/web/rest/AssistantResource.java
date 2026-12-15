@@ -72,6 +72,51 @@ public class AssistantResource {
             });
     }
 
+    /** Turns a typed request (search, filter, or update) into a command the app carries out itself. Lead data never goes to Gemini. */
+    @PostMapping("/command")
+    public Mono<ResponseEntity<Map<String, Object>>> command(@RequestBody Map<String, Object> request) {
+        Object raw = request.get("text");
+        String text = raw == null ? "" : raw.toString().trim();
+        if (text.isEmpty()) {
+            return Mono.just(ResponseEntity.badRequest().body(Map.of("error", "Type what you want first.")));
+        }
+        if (!properties.isEnabled()) {
+            return Mono.just(
+                ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "The assistant is not switched on yet."))
+            );
+        }
+        return SecurityUtils.getCurrentUserLogin()
+            .defaultIfEmpty("anonymous")
+            .flatMap(login -> {
+                if (!tryUse(login)) {
+                    return Mono.just(
+                        ResponseEntity
+                            .status(HttpStatus.TOO_MANY_REQUESTS)
+                            .body(Map.<String, Object>of("error", "Daily question limit reached. Please try again tomorrow."))
+                    );
+                }
+                return gemini
+                    .askCommand(text)
+                    .map(json -> {
+                        try {
+                            Object parsed = new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, Object.class);
+                            return ResponseEntity.ok(Map.<String, Object>of("command", parsed));
+                        } catch (Exception e) {
+                            return ResponseEntity
+                                .status(HttpStatus.BAD_GATEWAY)
+                                .body(Map.<String, Object>of("error", "I could not understand that. Please say it in a different way."));
+                        }
+                    })
+                    .onErrorResume(e ->
+                        Mono.just(
+                            ResponseEntity
+                                .status(HttpStatus.BAD_GATEWAY)
+                                .body(Map.<String, Object>of("error", "The assistant is busy right now. Please try again in a minute."))
+                        )
+                    );
+            });
+    }
+
     private synchronized boolean tryUse(String login) {
         LocalDate today = LocalDate.now();
         if (!today.equals(usageDay.get(login))) {

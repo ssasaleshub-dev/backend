@@ -37,6 +37,20 @@ public class GeminiClient {
         this.webClient = builder.baseUrl(properties.getBaseUrl()).build();
     }
 
+    static final String COMMAND_PROMPT =
+        "You turn a CRM staff member's request into one JSON object. Output ONLY JSON, no other text. " +
+        "Schema: {\"intent\": \"search\"|\"update\"|\"help\", " +
+        "\"filters\": {\"stages\": [..], \"program\": string|null, \"city\": string|null, \"name\": string|null, \"phone\": string|null, " +
+        "\"source\": \"FACEBOOK\"|\"INSTAGRAM\"|null, \"owner\": \"me\"|\"unassigned\"|null, \"createdWithin\": \"today\"|\"7d\"|\"30d\"|null, " +
+        "\"notCalled\": boolean|null, \"text\": string|null}, " +
+        "\"update\": {\"type\": \"set_stage\"|\"add_note\", \"stage\": string|null, \"note\": string|null}|null, \"answer\": string|null}. " +
+        "Stage values: CREATED (New Lead), CONTACTED, QUALIFIED, COUNSELLING_COMPLETED, PROPOSAL_SENT (Documents Received), " +
+        "NEGOTIATION (Application Started), CONVERTED (Admission Confirmed), WON (Visa Success), LOST. " +
+        "Program values: WORK_VISA, STUDY_VISA, LLB_ADMISSION, MBA_ADMISSION. " +
+        "Use intent search to find or list leads, update to change the stage of the matching leads or add a note to them (filters say which leads), " +
+        "help for any other question (put a short answer in answer). Words like <PHONE1> are placeholders for phone numbers: copy them as they are. " +
+        "Only set the fields the request mentions; leave the rest null. Never invent names or numbers.";
+
     /** history: earlier turns as {role: "user"|"model", text: "..."} (oldest first). */
     public Mono<String> ask(String message, List<Map<String, String>> history) {
         if (!properties.isEnabled()) {
@@ -59,7 +73,23 @@ public class GeminiClient {
             "contents", contents,
             "generationConfig", Map.of("temperature", 0.4, "maxOutputTokens", 700)
         );
+        return call(body);
+    }
 
+    /** Turns a typed request into a JSON command (nothing but the typed text is sent). */
+    public Mono<String> askCommand(String text) {
+        if (!properties.isEnabled()) {
+            return Mono.error(new IllegalStateException("assistant-disabled"));
+        }
+        Map<String, Object> body = Map.of(
+            "systemInstruction", Map.of("parts", List.of(Map.of("text", COMMAND_PROMPT))),
+            "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", clip(text, 600))))),
+            "generationConfig", Map.of("temperature", 0.0, "maxOutputTokens", 500, "responseMimeType", "application/json")
+        );
+        return call(body);
+    }
+
+    private Mono<String> call(Map<String, Object> body) {
         return webClient
             .post()
             .uri("/v1beta/models/{model}:generateContent", properties.getModel())
