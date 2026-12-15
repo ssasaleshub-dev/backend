@@ -46,8 +46,6 @@ services:
       GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-https://ssasaleshub.cloud/api/integrations/google/callback}"
       META_CAPI_ACCESS_TOKEN: "${META_CAPI_ACCESS_TOKEN:-}"
       META_CAPI_DATASET_ID: "${META_CAPI_DATASET_ID:-1377483531227746}"
-      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
-      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
     ports:
       - "8080:8080"
     healthcheck:

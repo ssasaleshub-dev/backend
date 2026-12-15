@@ -203,9 +203,6 @@ application:
   meta-capi:
     dataset-id: "${META_CAPI_DATASET_ID:1377483531227746}"
     access-token: "${META_CAPI_ACCESS_TOKEN:}"
-  gemini:
-    api-key: "${GEMINI_API_KEY:}"
-    model: "${GEMINI_MODEL:gemini-2.5-flash}"
   facebook:
     app-id: "${FB_APP_ID:1181141688194053}"
     app-secret: "${FB_APP_SECRET:b3fa8078065a6504d45a17d67f29e803}" 
