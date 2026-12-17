@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        New programs: M.Pharm and MPT. File the leads that already came from campaigns with these names.
+        Only leads still marked WORK_VISA, college admission or empty are touched, and campaigns an admin
+        set a Program for are skipped, so nothing chosen by hand changes.
+    -->
+    <changeSet id="20261217000000-1" author="salescrm">
+        <sql splitStatements="false">
+            UPDATE lead_preference lp
+            SET visa_type = x.inferred
+            FROM (
+                SELECT l.id AS lead_id,
+                       CASE WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])m\.?\s*pharm' THEN 'MPHARM_ADMISSION'
+                            WHEN lower(coalesce(c.name,'')) ~ '(^|[^a-z])mpt([^a-z]|$)' THEN 'MPT_ADMISSION' END AS inferred
+                FROM lead l
+                LEFT JOIN ad a ON a.id = l.ad_id
+                LEFT JOIN ad_set s ON s.id = a.ad_set_id
+                LEFT JOIN campaign c ON c.id = s.campaign_id
+                WHERE NOT EXISTS (SELECT 1 FROM campaign_program cp WHERE cp.campaign_id = c.id)
+            ) x
+            WHERE lp.lead_id = x.lead_id
+              AND x.inferred IS NOT NULL
+              AND (lp.visa_type IS NULL OR lp.visa_type IN ('WORK_VISA', 'DOMESTIC_COLLEGE_ADMISSION'))
+              AND lp.visa_type IS DISTINCT FROM x.inferred;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

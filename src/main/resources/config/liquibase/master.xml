@@ -54,4 +54,5 @@
     <include file="config/liquibase/changelog/20261212030000_app_setting.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261212040000_visa_type_campaign_first.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261213000000_meta_capi_event.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261217000000_visa_type_mpharm_mpt.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

@@ -97,6 +97,8 @@ public final class LeadAccessScope {
         // LLB and MBA are their own lists, even though both sit under the college-admission desk
         if (t.contains("LLB")) return a.contains("LLB");
         if (t.contains("MBA")) return a.contains("MBA");
+        if (t.contains("MPHARM")) return a.contains("MPHARM");
+        if (t.contains("MPT")) return a.contains("MPT");
         return (
             (t.contains("DOMESTIC") || t.contains("COLLEGE") || t.contains("ADMISSION")) &&
             (a.contains("DOMESTIC") || a.contains("COLLEGE") || a.contains("ADMISSION"))

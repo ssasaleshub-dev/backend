@@ -18,6 +18,8 @@ public class CampaignProgramService {
         "STUDY_VISA",
         "LLB_ADMISSION",
         "MBA_ADMISSION",
+        "MPHARM_ADMISSION",
+        "MPT_ADMISSION",
         "DOMESTIC_COLLEGE_ADMISSION"
     );
 

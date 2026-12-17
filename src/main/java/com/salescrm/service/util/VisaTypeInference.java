@@ -14,6 +14,8 @@ public final class VisaTypeInference {
     public static final String STUDY_VISA = "STUDY_VISA";
     public static final String LLB_ADMISSION = "LLB_ADMISSION";
     public static final String MBA_ADMISSION = "MBA_ADMISSION";
+    public static final String MPHARM_ADMISSION = "MPHARM_ADMISSION";
+    public static final String MPT_ADMISSION = "MPT_ADMISSION";
     public static final String DOMESTIC_COLLEGE_ADMISSION = "DOMESTIC_COLLEGE_ADMISSION";
 
     // A word must start at the beginning or after a non-letter, so "network" does not count as "work"
@@ -22,6 +24,8 @@ public final class VisaTypeInference {
     private static final Pattern STUDY = Pattern.compile("(^|[^a-z])(study|student|usa)([^a-z]|$)");
     private static final Pattern LLB = Pattern.compile("(^|[^a-z])llb");
     private static final Pattern MBA = Pattern.compile("(^|[^a-z])mba");
+    private static final Pattern MPHARM = Pattern.compile("(^|[^a-z])m\\.?\\s*pharm");
+    private static final Pattern MPT = Pattern.compile("(^|[^a-z])mpt([^a-z]|$)");
     private static final Pattern DOMESTIC = Pattern.compile("(^|[^a-z])(domestic|college|admission)");
 
     private VisaTypeInference() {}
@@ -57,6 +61,12 @@ public final class VisaTypeInference {
         }
         if (MBA.matcher(text).find()) {
             return MBA_ADMISSION;
+        }
+        if (MPHARM.matcher(text).find()) {
+            return MPHARM_ADMISSION;
+        }
+        if (MPT.matcher(text).find()) {
+            return MPT_ADMISSION;
         }
         if (DOMESTIC.matcher(text).find()) {
             return DOMESTIC_COLLEGE_ADMISSION;
