@@ -16,6 +16,14 @@ public final class AuthoritiesConstants {
 
     public static final String DOMESTIC_COLLEGE_ADMISSION = "ROLE_DOMESTIC_COLLEGE_ADMISSION";
 
+    public static final String LLB = "ROLE_LLB";
+
+    public static final String MBA = "ROLE_MBA";
+
+    public static final String MPHARM = "ROLE_MPHARM";
+
+    public static final String MPT = "ROLE_MPT";
+
     public static final String USER = "ROLE_USER";
 
     public static final String ANONYMOUS = "ROLE_ANONYMOUS";

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.*;
@@ -21,6 +22,8 @@ import java.util.stream.Collectors;
  * 1. An HTML table digest email to all CRM Admins.
  * 2. A grouped push notification via FCM.
  * 3. A consolidated in-app CrmNotification in the database.
+ *
+ * Push and in-app messages only name the leads that person can open (see LeadAudienceService).
  *
  * Also includes a periodic flush so that pending leads (< 10) are still
  * safely reported after an inactivity window.
@@ -37,17 +40,20 @@ public class LeadBatchNotificationService {
     private final FirebasePushNotificationService pushNotificationService;
     private final CrmNotificationService crmNotificationService;
     private final UserRepository userRepository;
+    private final LeadAudienceService leadAudienceService;
 
     public LeadBatchNotificationService(
         @Autowired(required = false) CrmEmailService crmEmailService,
         @Autowired(required = false) FirebasePushNotificationService pushNotificationService,
         @Autowired(required = false) CrmNotificationService crmNotificationService,
-        @Autowired(required = false) UserRepository userRepository
+        @Autowired(required = false) UserRepository userRepository,
+        @Autowired(required = false) LeadAudienceService leadAudienceService
     ) {
         this.crmEmailService = crmEmailService;
         this.pushNotificationService = pushNotificationService;
         this.crmNotificationService = crmNotificationService;
         this.userRepository = userRepository;
+        this.leadAudienceService = leadAudienceService;
     }
 
     /**
@@ -104,16 +110,6 @@ public class LeadBatchNotificationService {
         int count = batch.size();
         LOG.info("[LeadBatch] 🚀 Dispatching grouped batch notification for {} leads", count);
 
-        String title = "🎯 " + count + " New Leads Received!";
-        String namesPreview = batch.stream()
-            .limit(3)
-            .map(LeadBatchItemDTO::getName)
-            .collect(Collectors.joining(", "));
-        if (count > 3) {
-            namesPreview += " and " + (count - 3) + " more";
-        }
-        String body = "Batch of " + count + " leads: " + namesPreview;
-
         // 1. Dispatch Email to all Admins
         if (crmEmailService != null && userRepository != null) {
             userRepository.findAll()
@@ -138,17 +134,40 @@ public class LeadBatchNotificationService {
                 );
         }
 
-        String singleLeadId = null;
-        if (count == 1) {
-            String candidateId = batch.get(0).getLeadId();
-            if (candidateId != null && candidateId.trim().matches("\\d+")) {
-                singleLeadId = candidateId.trim();
-            }
+        // 2 + 3. Push and in-app message, separately for each person
+        if (leadAudienceService != null) {
+            Set<Long> ids = batch.stream().map(item -> numericId(item)).filter(Objects::nonNull).collect(Collectors.toSet());
+            leadAudienceService
+                .recipientsForNew(ids)
+                .concatMap(person -> {
+                    List<LeadBatchItemDTO> own = batch.stream().filter(item -> person.canSee(numericId(item))).toList();
+                    return own.isEmpty() ? Mono.<CrmNotification>empty() : notifyPerson(person.login(), own);
+                })
+                .subscribe(
+                    saved -> LOG.debug("[LeadBatchNotification] Persisted batch notification for user: {}", saved.getUserId()),
+                    err -> LOG.error("[LeadBatchNotification] Failed to notify staff: {}", err.getMessage())
+                );
         }
-        final String refId = (singleLeadId != null) ? singleLeadId : ("batch-" + System.currentTimeMillis());
-        final String refType = (singleLeadId != null) ? "LEAD" : "LEAD_BATCH";
+    }
 
-        // 2. Dispatch grouped FCM Push Notification
+    private static Long numericId(LeadBatchItemDTO item) {
+        String id = item.getLeadId() != null ? item.getLeadId().trim() : "";
+        return id.matches("\\d{1,18}") ? Long.valueOf(id) : null;
+    }
+
+    private Mono<CrmNotification> notifyPerson(String login, List<LeadBatchItemDTO> leads) {
+        int count = leads.size();
+        String title = "🎯 " + count + (count == 1 ? " New Lead Received!" : " New Leads Received!");
+        String names = leads.stream().limit(3).map(LeadBatchItemDTO::getName).collect(Collectors.joining(", "));
+        if (count > 3) {
+            names += " and " + (count - 3) + " more";
+        }
+        String body = count == 1 ? names : "Batch of " + count + " leads: " + names;
+
+        Long singleLeadId = count == 1 ? numericId(leads.get(0)) : null;
+        String refId = singleLeadId != null ? singleLeadId.toString() : ("batch-" + System.currentTimeMillis());
+        String refType = singleLeadId != null ? "LEAD" : "LEAD_BATCH";
+
         if (pushNotificationService != null) {
             Map<String, String> data = new HashMap<>();
             data.put("type", singleLeadId != null ? "NEW_LEAD" : "NEW_LEAD_BATCH");
@@ -156,38 +175,35 @@ public class LeadBatchNotificationService {
             data.put("referenceId", refId);
             data.put("referenceType", refType);
             if (singleLeadId != null) {
-                data.put("leadId", singleLeadId);
-                data.put("route", "/leads/" + singleLeadId);
+                data.put("leadId", refId);
+                data.put("route", "/leads/" + refId);
             } else {
                 data.put("route", "/leads");
             }
             try {
-                pushNotificationService.sendPushNotificationToAll(title, body, data);
+                pushNotificationService.sendPushNotification(login, title, body, data);
             } catch (Exception e) {
                 LOG.error("[LeadBatchPush] Push failed: {}", e.getMessage());
             }
         }
-
-        // 3. Persist single grouped in-app CrmNotification for all users
-        if (crmNotificationService != null && userRepository != null) {
-            userRepository.findAll()
-                .flatMap(user -> {
-                    CrmNotification notif = new CrmNotification();
-                    notif.setUserId(user.getLogin().toLowerCase());
-                    notif.setTitle(title);
-                    notif.setMessage(body);
-                    notif.setType("NEW_LEAD");
-                    notif.setReferenceId(refId);
-                    notif.setReferenceType(refType);
-                    notif.setIsRead(Boolean.FALSE);
-                    notif.setCreatedAt(Instant.now());
-                    return crmNotificationService.createNotification(notif);
-                })
-                .subscribe(
-                    saved -> LOG.debug("[LeadBatchNotification] Persisted batch notification for user: {}", saved.getUserId()),
-                    err -> LOG.error("[LeadBatchNotification] Failed to persist batch notification: {}", err.getMessage())
-                );
+        if (crmNotificationService == null) {
+            return Mono.empty();
         }
+        CrmNotification notif = new CrmNotification();
+        notif.setUserId(login.toLowerCase());
+        notif.setTitle(title);
+        notif.setMessage(body);
+        notif.setType("NEW_LEAD");
+        notif.setReferenceId(refId);
+        notif.setReferenceType(refType);
+        notif.setIsRead(Boolean.FALSE);
+        notif.setCreatedAt(Instant.now());
+        return crmNotificationService
+            .createNotification(notif)
+            .onErrorResume(err -> {
+                LOG.warn("[LeadBatchNotification] Could not save for {}: {}", login, err.getMessage());
+                return Mono.empty();
+            });
     }
 
     public int getQueueSize() {

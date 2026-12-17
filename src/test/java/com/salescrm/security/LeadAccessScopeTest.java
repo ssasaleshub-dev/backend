@@ -21,15 +21,31 @@ class LeadAccessScopeTest {
     }
 
     @Test
-    void everySignedInStaffMemberSeesEveryLead() {
+    void staffSeeOnlyTheirCategories() {
         LeadAccessScope work = scope("ravi", AuthoritiesConstants.WORK_VISA);
         assertThat(work.canAccess("WORK_VISA", null)).isTrue();
-        assertThat(work.canAccess("STUDY_VISA", null)).isTrue();
-        assertThat(work.canAccess("STUDY_VISA", "someone-else")).isTrue();
+        assertThat(work.canAccess("WORK_VISA", "someone-else")).isTrue();
+        assertThat(work.canAccess("STUDY_VISA", null)).isFalse();
+        assertThat(work.canAccess("MPT_ADMISSION", null)).isFalse();
+        assertThat(work.canAccess(null, null)).isFalse();
+        assertThat(work.canAccess("", "")).isFalse();
+    }
 
-        LeadAccessScope domestic = scope("meena", AuthoritiesConstants.DOMESTIC_COLLEGE_ADMISSION);
-        assertThat(domestic.canAccess("WORK_VISA", null)).isTrue();
-        assertThat(domestic.canAccess(null, null)).isTrue();
+    @Test
+    void oneStaffMemberCanHoldSeveralCategories() {
+        LeadAccessScope both = scope("meena", AuthoritiesConstants.MBA, AuthoritiesConstants.MPHARM);
+        assertThat(both.canAccess("MBA_ADMISSION", null)).isTrue();
+        assertThat(both.canAccess("MPHARM_ADMISSION", null)).isTrue();
+        assertThat(both.canAccess("LLB_ADMISSION", null)).isFalse();
+        assertThat(both.canAccess("DOMESTIC_COLLEGE_ADMISSION", null)).isFalse();
+        assertThat(both.isVisible("MPHARM_ADMISSION", null, "MBA_ADMISSION")).isFalse();
+    }
+
+    @Test
+    void aLeadAssignedToTheStaffMemberStaysVisible() {
+        LeadAccessScope work = scope("ravi", AuthoritiesConstants.WORK_VISA);
+        assertThat(work.canAccess("LLB_ADMISSION", "Ravi")).isTrue();
+        assertThat(work.canAccess(null, "ravi")).isTrue();
     }
 
     @Test
@@ -53,13 +69,14 @@ class LeadAccessScopeTest {
     @Test
     void theListFilterOnlyNarrowsForStaff() {
         LeadAccessScope work = scope("ravi", AuthoritiesConstants.WORK_VISA);
-        assertThat(work.isVisible("STUDY_VISA", null, "STUDY_VISA")).isTrue();
+        assertThat(work.isVisible("STUDY_VISA", null, "STUDY_VISA")).isFalse();
         assertThat(work.isVisible("WORK_VISA", null, "STUDY_VISA")).isFalse();
-        assertThat(work.isVisible("STUDY_VISA", null, "ALL")).isTrue();
+        assertThat(work.isVisible("STUDY_VISA", null, "ALL")).isFalse();
+        assertThat(work.isVisible("WORK_VISA", null, "ALL")).isTrue();
     }
 
     @Test
-    void llbAndMbaAreSeparateListsButBothInTheAdmissionDesk() {
+    void everyProgramIsItsOwnCategory() {
         LeadAccessScope admin = scope("boss", AuthoritiesConstants.ADMIN);
         assertThat(admin.isVisible("LLB_ADMISSION", null, "LLB_ADMISSION")).isTrue();
         assertThat(admin.isVisible("MBA_ADMISSION", null, "LLB_ADMISSION")).isFalse();
@@ -67,15 +84,15 @@ class LeadAccessScopeTest {
         assertThat(admin.isVisible("LLB_ADMISSION", null, "MBA_ADMISSION")).isFalse();
 
         LeadAccessScope admission = scope("asha", AuthoritiesConstants.DOMESTIC_COLLEGE_ADMISSION);
-        assertThat(admission.canAccess("LLB_ADMISSION", null)).isTrue();
-        assertThat(admission.canAccess("MBA_ADMISSION", null)).isTrue();
-        assertThat(admission.canAccess("WORK_VISA", null)).isTrue();
+        assertThat(admission.canAccess("DOMESTIC_COLLEGE_ADMISSION", null)).isTrue();
+        assertThat(admission.canAccess("LLB_ADMISSION", null)).isFalse();
+        assertThat(admission.canAccess("WORK_VISA", null)).isFalse();
     }
 
     @Test
-    void plainUsersSeeEverythingButSignedOutUsersSeeNothing() {
+    void usersWithoutACategoryAndSignedOutUsersSeeNothing() {
         LeadAccessScope plain = scope("guest", AuthoritiesConstants.USER);
-        assertThat(plain.canAccess("WORK_VISA", null)).isTrue();
+        assertThat(plain.canAccess("WORK_VISA", null)).isFalse();
 
         LeadAccessScope anonymous = scope("", AuthoritiesConstants.ANONYMOUS);
         assertThat(anonymous.canAccess("WORK_VISA", null)).isFalse();

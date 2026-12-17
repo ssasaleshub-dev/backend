@@ -187,15 +187,32 @@ class EventResourceTest {
         verify(crmEventService, never()).deleteEvent(any());
     }
 
+    private static com.salescrm.domain.LeadPreference leadOf(String visaType) {
+        com.salescrm.domain.LeadPreference pref = new com.salescrm.domain.LeadPreference();
+        pref.setVisaType(visaType);
+        return pref;
+    }
+
     @Test
-    void staffCanManageCandidateReminderForAnyLead() {
+    void staffCanManageRemindersOfLeadsInTheirCategory() {
         UUID eventId = UUID.randomUUID();
         when(crmEventService.getEventById(eq(eventId))).thenReturn(Mono.just(event(eventId, "counselor2", 42L)));
         when(crmEventService.deleteEvent(eq(eventId))).thenReturn(Mono.empty());
+        when(leadPreferenceRepository.findOneByLeadId(42L)).thenReturn(Mono.just(leadOf("WORK_VISA")));
 
         ResponseEntity<Void> response = as(eventResource.deleteEvent(eventId), "counselor1", AuthoritiesConstants.WORK_VISA).block();
 
         assertThat(response).isNotNull();
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+    }
+
+    @Test
+    void staffCannotManageRemindersOfLeadsInOtherCategories() {
+        UUID eventId = UUID.randomUUID();
+        when(crmEventService.getEventById(eq(eventId))).thenReturn(Mono.just(event(eventId, "counselor2", 42L)));
+        when(leadPreferenceRepository.findOneByLeadId(42L)).thenReturn(Mono.just(leadOf("STUDY_VISA")));
+
+        assertThatThrownBy(() -> as(eventResource.deleteEvent(eventId), "counselor1", AuthoritiesConstants.WORK_VISA).block()).isInstanceOf(AccessDeniedException.class);
+        verify(crmEventService, never()).deleteEvent(any());
     }
 }

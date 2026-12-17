@@ -53,6 +53,10 @@ public class InstagramServiceImpl implements InstagramService {
     private final LeadActivityService leadActivityService;
     private final FirebasePushNotificationService pushNotificationService;
     private final WebClient webClient;
+
+    @Autowired(required = false)
+    private com.salescrm.service.LeadAudienceService leadAudienceService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // Cache of processed message IDs (mid -> processed timestamp) to guarantee idempotency
@@ -249,13 +253,14 @@ public class InstagramServiceImpl implements InstagramService {
                     .defaultIfEmpty(null)
                     .doOnSuccess(ignored -> {
                         // 2. Dispatch Push Notification
-                        if (pushNotificationService != null) {
+                        if (leadAudienceService != null) {
                             Map<String, String> data = new HashMap<>();
                             data.put("leadId", String.valueOf(savedLead.getId()));
                             data.put("platform", "IG");
                             data.put("senderId", senderId);
                             data.put("username", username);
-                            pushNotificationService.sendPushNotificationToAll(
+                            leadAudienceService.pushAboutLead(
+                                savedLead.getId(),
                                 "Instagram DM from @" + username,
                                 text,
                                 data
@@ -317,13 +322,14 @@ public class InstagramServiceImpl implements InstagramService {
                         return leadActivityService.logActivity(activity)
                             .defaultIfEmpty(null)
                             .doOnSuccess(ignored -> {
-                                if (pushNotificationService != null) {
+                                if (leadAudienceService != null) {
                                     Map<String, String> data = new HashMap<>();
                                     data.put("leadId", String.valueOf(savedLead.getId()));
                                     data.put("platform", "IG");
                                     data.put("senderId", senderId);
                                     data.put("username", username);
-                                    pushNotificationService.sendPushNotificationToAll(
+                                    leadAudienceService.pushAboutLead(
+                                        savedLead.getId(),
                                         "New Instagram Lead: @" + username,
                                         text,
                                         data

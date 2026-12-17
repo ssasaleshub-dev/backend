@@ -1,9 +1,10 @@
 package com.salescrm.web.rest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.salescrm.service.FacebookLeadService;
 import com.salescrm.service.FacebookWebhookVerificationService;
+import com.salescrm.service.MetaLeadIntakeService;
 import com.salescrm.service.dto.facebook.FacebookWebhookPayloadDTO;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -11,7 +12,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 /**
  * REST controller for managing Meta/Facebook Lead Ads Webhooks.
@@ -19,7 +19,7 @@ import reactor.core.scheduler.Schedulers;
  * Implements:
  * 1. GET /api/webhooks/facebook: Meta Webhook Subscription Verification (hub.challenge handshake)
  * 2. POST /api/webhooks/facebook: Real-time leadgen event receiver with HMAC-SHA256 signature verification,
- *    sub-second HTTP 200 acknowledgment, and asynchronous reactive persistence.
+ *    lead ids stored before the HTTP 200 reply, and leads saved in the background.
  */
 @RestController
 @RequestMapping("/api/webhooks")
@@ -28,16 +28,16 @@ public class FacebookWebhookController {
     private static final Logger LOG = LoggerFactory.getLogger(FacebookWebhookController.class);
 
     private final FacebookWebhookVerificationService verificationService;
-    private final FacebookLeadService facebookLeadService;
+    private final MetaLeadIntakeService metaLeadIntakeService;
     private final ObjectMapper objectMapper;
 
     public FacebookWebhookController(
         FacebookWebhookVerificationService verificationService,
-        FacebookLeadService facebookLeadService,
+        MetaLeadIntakeService metaLeadIntakeService,
         ObjectMapper objectMapper
     ) {
         this.verificationService = verificationService;
-        this.facebookLeadService = facebookLeadService;
+        this.metaLeadIntakeService = metaLeadIntakeService;
         this.objectMapper = objectMapper;
     }
 
@@ -71,8 +71,8 @@ public class FacebookWebhookController {
 
     /**
      * {@code POST /api/webhooks/facebook} : Receives real-time lead notification events from Meta.
-     * Validates cryptographic signature in X-Hub-Signature-256 header, immediately returns 200 OK,
-     * and asynchronously retrieves full lead details from Meta Graph API for PostgreSQL persistence.
+     * Validates cryptographic signature in X-Hub-Signature-256 header, stores the lead ids, returns 200 OK,
+     * and in the background retrieves full lead details from Meta Graph API for PostgreSQL persistence.
      *
      * @param signature value of X-Hub-Signature-256 header
      * @param rawPayload raw binary request body bytes for exact signature evaluation
@@ -101,20 +101,24 @@ public class FacebookWebhookController {
             return Mono.just(ResponseEntity.badRequest().body("Malformed JSON payload"));
         }
 
-        // 3. Fast acknowledgment: Meta requires a 200 OK response within 20 seconds (recommended < 5s).
-        // Asynchronously process the payload reactively on boundedElastic scheduler.
-        if (payload != null && "page".equalsIgnoreCase(payload.getObject())) {
-            facebookLeadService.processWebhookPayload(payload)
-                .subscribeOn(Schedulers.boundedElastic())
-                .subscribe(
-                    lead -> LOG.info("Successfully ingested Meta lead: external_id={}, internal_id={}",
-                        lead.getExternalId(), lead.getId()),
-                    error -> LOG.error("Error asynchronously ingesting Meta lead: {}", error.getMessage(), error)
-                );
-        } else if (payload != null) {
-            LOG.info("Ignoring Meta webhook event with unsupported object type '{}'", payload.getObject());
+        if (payload == null || !"page".equalsIgnoreCase(payload.getObject())) {
+            LOG.info("Ignoring Meta webhook event with unsupported object type '{}'", payload != null ? payload.getObject() : null);
+            return Mono.just(ResponseEntity.ok("EVENT_RECEIVED"));
         }
 
-        return Mono.just(ResponseEntity.ok("EVENT_RECEIVED"));
+        // 3. Store the lead ids first, then say "received". If storing fails Meta gets an error and sends them again.
+        return metaLeadIntakeService
+            .store(payload)
+            .timeout(Duration.ofSeconds(15))
+            .then(
+                Mono.fromCallable(() -> {
+                    metaLeadIntakeService.wake();
+                    return ResponseEntity.ok("EVENT_RECEIVED");
+                })
+            )
+            .onErrorResume(e -> {
+                LOG.error("Could not store Meta lead ids, asking Meta to send them again: {}", e.getMessage());
+                return Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body("Try again"));
+            });
     }
 }

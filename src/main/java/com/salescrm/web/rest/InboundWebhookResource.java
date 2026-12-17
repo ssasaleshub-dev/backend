@@ -33,6 +33,10 @@ public class InboundWebhookResource {
     private final CustomerRepository customerRepository;
     private final LeadRepository leadRepository;
     private final FirebasePushNotificationService firebasePushNotificationService;
+
+    @Autowired(required = false)
+    private com.salescrm.service.LeadAudienceService leadAudienceService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public InboundWebhookResource(
@@ -59,9 +63,10 @@ public class InboundWebhookResource {
         return Mono.fromCallable(() -> parsePayload(rawPayload))
             .flatMap(parsed -> saveCustomerAndLead(provider, parsed))
             .map(lead -> {
-                if (firebasePushNotificationService != null) {
+                if (leadAudienceService != null) {
                     try {
-                        firebasePushNotificationService.sendPushNotificationToAll(
+                        leadAudienceService.pushAboutLead(
+                            lead.getId(),
                             "New " + capitalize(provider) + " Lead",
                             "Inquiry received via " + capitalize(provider) + " integration",
                             Map.of("leadId", String.valueOf(lead.getId()), "provider", provider)

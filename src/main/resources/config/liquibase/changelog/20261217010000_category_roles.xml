@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        One role per lead category; a staff member can hold several. Staff only see leads of the
+        categories they hold. College admission staff keep the programs that used to be part of that desk.
+    -->
+    <changeSet id="20261217010000-1" author="salescrm">
+        <sql>
+            INSERT INTO jhi_authority (name)
+            SELECT v.name
+            FROM (VALUES ('ROLE_LLB'), ('ROLE_MBA'), ('ROLE_MPHARM'), ('ROLE_MPT')) AS v(name)
+            WHERE NOT EXISTS (SELECT 1 FROM jhi_authority a WHERE a.name = v.name);
+
+            INSERT INTO jhi_user_authority (user_id, authority_name)
+            SELECT ua.user_id, v.name
+            FROM jhi_user_authority ua
+            CROSS JOIN (VALUES ('ROLE_LLB'), ('ROLE_MBA'), ('ROLE_MPHARM'), ('ROLE_MPT')) AS v(name)
+            WHERE ua.authority_name = 'ROLE_DOMESTIC_COLLEGE_ADMISSION'
+              AND NOT EXISTS (
+                  SELECT 1 FROM jhi_user_authority x WHERE x.user_id = ua.user_id AND x.authority_name = v.name
+              );
+        </sql>
+    </changeSet>
+</databaseChangeLog>

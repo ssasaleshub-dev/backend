@@ -199,7 +199,7 @@ public class LeadResource {
                 LOG.debug("REST request to get a scoped page of Leads for {}", scope.getLogin());
                 return leadService
                     .findAll(pageable)
-                    .filterWhen(dto -> leadAccessService.canAccessLead(dto.getId()))
+                    .filterWhen(dto -> leadAccessService.canAccessLead(scope, dto.getId()))
                     .collectList()
                     .map(ResponseEntity::ok);
             }

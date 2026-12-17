@@ -1,9 +1,13 @@
 package com.salescrm.service.client;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.salescrm.config.FacebookProperties;
 import com.salescrm.service.dto.facebook.FacebookLeadGraphResponseDTO;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
@@ -172,6 +177,79 @@ public class FacebookGraphApiClient {
                 LOG.warn("Could not look up Meta form name for form {} (will retry after {}): {}", formId, FORM_NAME_RETRY_AFTER, sanitizeError(err.getMessage()));
                 return Mono.empty();
             });
+    }
+
+    public record FormLead(String id, String adId) {}
+
+    /** Ids of a page's forms that can still receive leads. */
+    public Flux<String> getActiveFormIds(String pageId, String accessToken) {
+        return readList("/" + pageId + "/leadgen_forms", "id,status", null, accessToken)
+            .filter(n -> "ACTIVE".equalsIgnoreCase(n.path("status").asText("ACTIVE")))
+            .map(n -> n.path("id").asText(""))
+            .filter(id -> !id.isBlank());
+    }
+
+    /** Leads a form received after the given moment. */
+    public Flux<FormLead> getLeadsSince(String formId, Instant since, String accessToken) {
+        String filter = "[{\"field\":\"time_created\",\"operator\":\"GREATER_THAN\",\"value\":" + since.getEpochSecond() + "}]";
+        return readList("/" + formId + "/leads", "id,ad_id", filter, accessToken)
+            .filter(n -> !n.path("id").asText("").isBlank())
+            .map(n -> new FormLead(n.path("id").asText(), n.path("ad_id").asText(null)));
+    }
+
+    /** Reads every page of a Graph API list. */
+    private Flux<JsonNode> readList(String path, String fields, String filter, String token) {
+        return readListPage(path, fields, filter, token, null)
+            .expand(page -> {
+                String after = page.path("paging").path("cursors").path("after").asText("");
+                boolean last = !page.path("paging").hasNonNull("next") || after.isBlank();
+                return last ? Mono.empty() : readListPage(path, fields, filter, token, after);
+            })
+            .take(200)
+            .flatMapIterable(page -> page.path("data"));
+    }
+
+    private Mono<JsonNode> readListPage(String path, String fields, String filter, String token, String after) {
+        return webClient.get()
+            .uri(uriBuilder -> {
+                // Values go in as variables so the braces and quotes of the filter are escaped
+                Map<String, Object> values = new HashMap<>();
+                values.put("fields", fields);
+                values.put("token", token);
+                uriBuilder
+                    .path("/" + facebookProperties.getGraphApiVersion() + path)
+                    .queryParam("fields", "{fields}")
+                    .queryParam("limit", 100)
+                    .queryParam("access_token", "{token}");
+                if (filter != null) {
+                    uriBuilder.queryParam("filtering", "{filter}");
+                    values.put("filter", filter);
+                }
+                if (after != null) {
+                    uriBuilder.queryParam("after", "{after}");
+                    values.put("after", after);
+                }
+                return uriBuilder.build(values);
+            })
+            .retrieve()
+            .onStatus(HttpStatusCode::isError, response ->
+                response.bodyToMono(String.class).defaultIfEmpty("").map(body ->
+                    new WebClientResponseException(
+                        response.statusCode().value(),
+                        "Meta Graph API error: " + sanitizeError(body),
+                        response.headers().asHttpHeaders(),
+                        body.getBytes(),
+                        null
+                    )
+                )
+            )
+            .bodyToMono(JsonNode.class)
+            .timeout(Duration.ofSeconds(20))
+            .retryWhen(
+                Retry.backoff(2, Duration.ofSeconds(1))
+                    .filter(this::isTransientError)
+                    .onRetryExhaustedThrow((spec, signal) -> signal.failure())
+            );
     }
 
     private boolean isTransientError(Throwable throwable) {

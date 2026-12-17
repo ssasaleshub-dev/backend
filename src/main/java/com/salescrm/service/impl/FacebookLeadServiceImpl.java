@@ -567,7 +567,9 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
         act.setUserName("Meta Webhook");
         act.setCreatedAt(Instant.now());
 
+        // The lead is saved in a transaction that is still open here; wait until it can be referred to
         leadActivityService.logActivity(act)
+            .delaySubscription(java.time.Duration.ofSeconds(3))
             .subscribe(
                 activity -> LOG.debug("Logged lead activity {} for lead ID {}", activity.getId(), lead.getId()),
                 err -> LOG.warn("Failed to log lead activity for lead ID {}: {}", lead.getId(), err.getMessage())

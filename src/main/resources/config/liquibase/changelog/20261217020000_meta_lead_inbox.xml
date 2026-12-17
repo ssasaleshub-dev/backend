@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Every Meta lead id is written here before Meta is told "received", and stays here after the lead is
+        saved, so a restart cannot lose it and a lead an admin deleted is not added again.
+        meta_lead_check_from: the missed-lead check ignores leads older than this, so leads deleted
+        before this table existed do not come back.
+    -->
+    <changeSet id="20261217020000-1" author="salescrm">
+        <sql>
+            CREATE TABLE IF NOT EXISTS meta_lead_inbox (
+                leadgen_id  VARCHAR(100) PRIMARY KEY,
+                page_id     VARCHAR(100),
+                ad_id       VARCHAR(100),
+                form_id     VARCHAR(100),
+                source      VARCHAR(10) NOT NULL,
+                status      VARCHAR(10) NOT NULL,
+                attempts    INTEGER NOT NULL DEFAULT 0,
+                last_error  TEXT,
+                received_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                next_try_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                done_at     TIMESTAMP WITH TIME ZONE
+            );
+            CREATE INDEX IF NOT EXISTS idx_meta_lead_inbox_due ON meta_lead_inbox (status, next_try_at);
+            INSERT INTO app_setting (setting_key, setting_value)
+            VALUES ('meta_lead_check_from', CAST(CAST(extract(epoch FROM now() - interval '2 hours') AS BIGINT) AS TEXT))
+            ON CONFLICT (setting_key) DO NOTHING;
+        </sql>
+    </changeSet>
+
+    <!-- Notes hold the campaign name and the form answers; with 255 letters a long one made the whole lead fail. -->
+    <changeSet id="20261217020000-2" author="salescrm">
+        <sql>ALTER TABLE lead ALTER COLUMN notes TYPE TEXT;</sql>
+    </changeSet>
+</databaseChangeLog>

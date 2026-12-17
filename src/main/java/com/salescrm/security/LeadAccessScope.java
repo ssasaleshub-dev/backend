@@ -7,19 +7,18 @@ import java.util.Set;
 /**
  * Which leads the current user may see or change.
  * <ul>
- *   <li>Every signed-in staff member (admin or not): every lead. An optional visa-type filter
- *       only narrows the list.</li>
+ *   <li>Admin: every lead.</li>
+ *   <li>Staff: leads in the categories an admin gave them (one role per category, a person can hold
+ *       several), plus any lead assigned to them personally.</li>
+ *   <li>A lead with no category is admin-only until it is assigned or given one.</li>
  *   <li>Not signed in: no leads.</li>
  * </ul>
- * Desk roles no longer limit which leads are shown; admin-only actions still use {@link #isAdmin()}.
  */
 public final class LeadAccessScope {
 
     private final String login;
     private final boolean admin;
-    private final boolean workVisa;
-    private final boolean studyVisa;
-    private final boolean domesticAdmission;
+    private final Set<String> authorities;
     /** Staff only see leads created on or after this moment; null = no limit. Admins are never limited. */
     private final Instant staffCutoff;
 
@@ -32,9 +31,7 @@ public final class LeadAccessScope {
         Set<String> auths = authorities != null ? authorities : Collections.emptySet();
         this.login = login != null ? login.trim() : "";
         this.admin = auths.contains(AuthoritiesConstants.ADMIN);
-        this.workVisa = auths.contains(AuthoritiesConstants.WORK_VISA);
-        this.studyVisa = auths.contains(AuthoritiesConstants.STUDY_VISA);
-        this.domesticAdmission = auths.contains(AuthoritiesConstants.DOMESTIC_COLLEGE_ADMISSION);
+        this.authorities = Set.copyOf(auths);
     }
 
     public String getLogin() {
@@ -45,9 +42,20 @@ public final class LeadAccessScope {
         return admin;
     }
 
-    /** True for every signed-in user: staff are not limited to a desk or to their own leads. */
-    public boolean canViewAll() {
-        return admin || !login.isEmpty();
+    /** The role that opens a lead of this category, or null when the lead has no known category. */
+    static String roleFor(String visaType) {
+        if (visaType == null || visaType.isBlank()) return null;
+        String v = visaType.trim().toUpperCase();
+        if (v.contains("LLB")) return AuthoritiesConstants.LLB;
+        if (v.contains("MBA")) return AuthoritiesConstants.MBA;
+        if (v.contains("MPHARM")) return AuthoritiesConstants.MPHARM;
+        if (v.contains("MPT")) return AuthoritiesConstants.MPT;
+        if (v.contains("WORK")) return AuthoritiesConstants.WORK_VISA;
+        if (v.contains("STUDY") || v.contains("STUDENT")) return AuthoritiesConstants.STUDY_VISA;
+        if (v.contains("DOMESTIC") || v.contains("COLLEGE") || v.contains("ADMISSION")) {
+            return AuthoritiesConstants.DOMESTIC_COLLEGE_ADMISSION;
+        }
+        return null;
     }
 
     /**
@@ -71,7 +79,11 @@ public final class LeadAccessScope {
 
     /** True when this user may access a lead with the given visa type and assignee. */
     public boolean canAccess(String visaType, String assignedTo) {
-        return isVisible(visaType, assignedTo, null);
+        if (admin) return true;
+        if (login.isEmpty()) return false;
+        if (assignedTo != null && login.equalsIgnoreCase(assignedTo.trim())) return true;
+        String role = roleFor(visaType);
+        return role != null && authorities.contains(role);
     }
 
     /**
@@ -81,7 +93,7 @@ public final class LeadAccessScope {
     public boolean isVisible(String visaType, String assignedTo, String requestedVisaType) {
         boolean filtered = requestedVisaType != null && !requestedVisaType.isBlank() && !"ALL".equalsIgnoreCase(requestedVisaType);
 
-        if (!canViewAll()) {
+        if (!canAccess(visaType, assignedTo)) {
             return false;
         }
         return !filtered || matchesVisaType(visaType, requestedVisaType);

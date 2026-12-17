@@ -3,7 +3,10 @@ package com.salescrm.service;
 import com.salescrm.domain.Lead;
 import com.salescrm.domain.LeadPreference;
 import com.salescrm.repository.LeadRepository;
+import com.salescrm.repository.UserRepository;
 import java.time.Instant;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.salescrm.repository.LeadPreferenceRepository;
 import com.salescrm.security.LeadAccessScope;
@@ -32,13 +35,30 @@ public class LeadAccessService {
     @Autowired(required = false)
     private AppSettingService appSettingService;
 
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
+    /** Roles are read from the database, so an admin's change applies at once and not at the next login. */
+    private Mono<Set<String>> authoritiesOf(String login) {
+        Mono<Set<String>> fromToken = SecurityUtils.getCurrentUserAuthorities();
+        if (userRepository == null || login.isBlank()) {
+            return fromToken;
+        }
+        return userRepository
+            .findOneWithAuthoritiesByLogin(login)
+            .map(user -> user.getAuthorities().stream().map(a -> a.getName()).collect(Collectors.toSet()))
+            .switchIfEmpty(fromToken);
+    }
+
     public Mono<LeadAccessScope> currentScope() {
         Mono<Instant> cutoff = appSettingService == null ? Mono.just(Instant.EPOCH) : appSettingService.staffLeadCutoff().defaultIfEmpty(Instant.EPOCH);
-        return Mono.zip(
-            SecurityUtils.getCurrentUserLogin().defaultIfEmpty(""),
-            SecurityUtils.getCurrentUserAuthorities(),
-            cutoff
-        ).map(t -> new LeadAccessScope(t.getT1(), t.getT2(), Instant.EPOCH.equals(t.getT3()) ? null : t.getT3()));
+        return SecurityUtils.getCurrentUserLogin()
+            .defaultIfEmpty("")
+            .flatMap(login ->
+                Mono.zip(authoritiesOf(login), cutoff).map(t ->
+                    new LeadAccessScope(login, t.getT1(), Instant.EPOCH.equals(t.getT2()) ? null : t.getT2())
+                )
+            );
     }
 
     /** When the lead was created (the Meta time when known), used for the staff date limit. */
@@ -54,21 +74,29 @@ public class LeadAccessService {
 
     /** True when the current user may access the lead. A lead without a preference is admin-only. */
     public Mono<Boolean> canAccessLead(Long leadId) {
+        return currentScope().flatMap(scope -> canAccessLead(scope, leadId));
+    }
+
+    /** Same check with a scope the caller already has, for lists. */
+    public Mono<Boolean> canAccessLead(LeadAccessScope scope, Long leadId) {
         if (leadId == null) {
             return Mono.just(false);
         }
-        return currentScope().flatMap(scope -> {
-            if (scope.isAdmin() || leadRepository == null) {
-                return Mono.just(true);
-            }
-            if (scope.canViewAll()) {
-                return leadRepository.findById(leadId).map(lead -> scope.createdVisible(createdOf(lead))).defaultIfEmpty(false);
-            }
-            return preferenceRepository
-                .findOneByLeadId(leadId)
-                .map(pref -> scope.canAccess(pref.getVisaType(), pref.getAssignedTo()))
-                .defaultIfEmpty(false);
-        });
+        if (scope.isAdmin()) {
+            return Mono.just(true);
+        }
+        return preferenceRepository
+            .findOneByLeadId(leadId)
+            .filter(pref -> scope.canAccess(pref.getVisaType(), pref.getAssignedTo()))
+            .flatMap(pref -> createdVisible(scope, leadId, false))
+            .defaultIfEmpty(false);
+    }
+
+    private Mono<Boolean> createdVisible(LeadAccessScope scope, Long leadId, boolean whenMissing) {
+        if (leadRepository == null) {
+            return Mono.just(true);
+        }
+        return leadRepository.findById(leadId).map(lead -> scope.createdVisible(createdOf(lead))).defaultIfEmpty(whenMissing);
     }
 
     /** Completes empty when allowed; errors with AccessDeniedException otherwise. */
@@ -88,20 +116,14 @@ public class LeadAccessService {
             return Mono.error(new AccessDeniedException("A lead is required"));
         }
         return currentScope().flatMap(scope -> {
-            if (scope.isAdmin() || leadRepository == null) {
+            if (scope.isAdmin()) {
                 return Mono.<Void>empty();
-            }
-            if (scope.canViewAll()) {
-                return leadRepository
-                    .findById(leadId)
-                    .map(lead -> scope.createdVisible(createdOf(lead)))
-                    .defaultIfEmpty(true)
-                    .flatMap(allowed -> allowed ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("You do not have access to this lead")));
             }
             return preferenceRepository
                 .findOneByLeadId(leadId)
                 .map(pref -> scope.canAccess(pref.getVisaType(), pref.getAssignedTo()))
                 .defaultIfEmpty(true)
+                .flatMap(allowed -> allowed ? createdVisible(scope, leadId, true) : Mono.just(false))
                 .flatMap(allowed ->
                     allowed ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("You do not have access to this lead"))
                 );

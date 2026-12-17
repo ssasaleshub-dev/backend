@@ -6,9 +6,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.salescrm.domain.Lead;
-import com.salescrm.service.FacebookLeadService;
 import com.salescrm.service.FacebookWebhookVerificationService;
+import com.salescrm.service.MetaLeadIntakeService;
 import com.salescrm.service.dto.facebook.FacebookWebhookPayloadDTO;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 @ExtendWith(MockitoExtension.class)
 class FacebookWebhookControllerTest {
@@ -27,7 +26,7 @@ class FacebookWebhookControllerTest {
     private FacebookWebhookVerificationService verificationService;
 
     @Mock
-    private FacebookLeadService facebookLeadService;
+    private MetaLeadIntakeService intake;
 
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -35,7 +34,7 @@ class FacebookWebhookControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new FacebookWebhookController(verificationService, facebookLeadService, objectMapper);
+        controller = new FacebookWebhookController(verificationService, intake, objectMapper);
     }
 
     @Test
@@ -67,7 +66,7 @@ class FacebookWebhookControllerTest {
         String signature = "sha256=validdigest123";
 
         when(verificationService.verifySignature(eq(signature), any(byte[].class))).thenReturn(true);
-        when(facebookLeadService.processWebhookPayload(any(FacebookWebhookPayloadDTO.class))).thenReturn(Flux.just(new Lead()));
+        when(intake.store(any(FacebookWebhookPayloadDTO.class))).thenReturn(Mono.empty());
 
         ResponseEntity<String> response = controller.handleWebhookEvent(signature, payloadBytes).block();
 
@@ -75,7 +74,20 @@ class FacebookWebhookControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isEqualTo("EVENT_RECEIVED");
 
-        verify(facebookLeadService).processWebhookPayload(any(FacebookWebhookPayloadDTO.class));
+        verify(intake).wake();
+    }
+
+    @Test
+    void shouldAskMetaToSendAgainWhenTheLeadCouldNotBeStored() {
+        byte[] body = "{\"object\":\"page\",\"entry\":[]}".getBytes(StandardCharsets.UTF_8);
+        when(verificationService.verifySignature(any(), any(byte[].class))).thenReturn(true);
+        when(intake.store(any(FacebookWebhookPayloadDTO.class))).thenReturn(Mono.error(new IllegalStateException("database is down")));
+
+        ResponseEntity<String> response = controller.handleWebhookEvent("sha256=x", body).block();
+
+        assertThat(response).isNotNull();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        verify(intake, never()).wake();
     }
 
     @Test
@@ -91,6 +103,6 @@ class FacebookWebhookControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).isEqualTo("Invalid signature");
 
-        verify(facebookLeadService, never()).processWebhookPayload(any());
+        verify(intake, never()).store(any());
     }
 }
