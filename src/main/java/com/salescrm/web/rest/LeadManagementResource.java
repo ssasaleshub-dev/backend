@@ -35,12 +35,22 @@ public class LeadManagementResource {
      */
     @GetMapping("/detailed")
     public Mono<ResponseEntity<List<LeadDetailedDTO>>> getAllDetailedLeads(
-        @RequestParam(name = "visaType", required = false) String visaType
+        @RequestParam(name = "visaType", required = false) String visaType,
+        @RequestParam(name = "offset", required = false) Integer offset,
+        @RequestParam(name = "limit", required = false) Integer limit
     ) {
-        LOG.debug("REST request to get enriched leads with visaType: {}", visaType);
+        LOG.debug("REST request to get enriched leads with visaType: {} offset: {} limit: {}", visaType, offset, limit);
         return leadDetailedService.findAllDetailed(visaType)
             .collectList()
-            .map(ResponseEntity::ok);
+            .map(all -> {
+                // No offset/limit: the whole list, as before. With them: just that slice (newest first) and the total in a header.
+                if (offset == null && limit == null) {
+                    return ResponseEntity.ok(all);
+                }
+                int from = Math.min(Math.max(offset == null ? 0 : offset, 0), all.size());
+                int to = limit == null || limit < 0 ? all.size() : (int) Math.min((long) from + limit, all.size());
+                return ResponseEntity.ok().header("X-Total-Count", String.valueOf(all.size())).body(all.subList(from, to));
+            });
     }
 
     /**

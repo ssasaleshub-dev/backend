@@ -179,11 +179,16 @@ public class NotificationResource {
     @GetMapping("")
     public Mono<ResponseEntity<List<CrmNotification>>> getNotifications(
         @RequestParam(name = "userId", required = false) String userId,
-        @RequestParam(name = "unreadOnly", required = false) Boolean unreadOnly
+        @RequestParam(name = "unreadOnly", required = false) Boolean unreadOnly,
+        @RequestParam(name = "limit", required = false) Integer limit
     ) {
-        LOG.debug("REST request to get notifications. userId: {}, unreadOnly: {}", userId, unreadOnly);
+        LOG.debug("REST request to get notifications. userId: {}, unreadOnly: {}, limit: {}", userId, unreadOnly, limit);
         return resolveUserId(userId)
-            .flatMap(resolvedId -> crmNotificationService.getNotifications(resolvedId, unreadOnly).collectList())
+            .flatMap(resolvedId -> {
+                // Newest first; "limit" keeps only the latest few instead of the whole history
+                var list = crmNotificationService.getNotifications(resolvedId, unreadOnly);
+                return (limit != null && limit > 0 ? list.take(limit) : list).collectList();
+            })
             .map(ResponseEntity::ok);
     }
 
