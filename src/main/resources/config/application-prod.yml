@@ -52,6 +52,12 @@ spring:
           writetimeout: 5000
   r2dbc:
     url: r2dbc:postgresql://localhost:5432/salesCRM
+    pool:
+      initial-size: 10
+      max-size: 30
+      max-idle-time: 30m
+      max-acquire-time: 10s
+      validation-query: SELECT 1
   thymeleaf:
     cache: true
 

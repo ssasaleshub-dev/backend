@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261220000000-1" author="salescrm">
+        <comment>Add indexes on core CRM tables to eliminate sequential scans</comment>
+
+        <!-- lead -->
+        <createIndex indexName="idx_lead_external_id" tableName="lead">
+            <column name="external_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_customer_id" tableName="lead">
+            <column name="customer_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_ad_id" tableName="lead">
+            <column name="ad_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_lead_form_id" tableName="lead">
+            <column name="lead_form_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_status_created_time" tableName="lead">
+            <column name="status"/>
+            <column name="created_time"/>
+        </createIndex>
+
+        <!-- lead_preference -->
+        <createIndex indexName="idx_lead_preference_lead_id" tableName="lead_preference">
+            <column name="lead_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_preference_assigned_to" tableName="lead_preference">
+            <column name="assigned_to"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_preference_visa_type" tableName="lead_preference">
+            <column name="visa_type"/>
+        </createIndex>
+
+        <!-- customer -->
+        <createIndex indexName="idx_customer_phone_number" tableName="customer">
+            <column name="phone_number"/>
+        </createIndex>
+        <createIndex indexName="idx_customer_email" tableName="customer">
+            <column name="email"/>
+        </createIndex>
+
+        <!-- ad hierarchy -->
+        <createIndex indexName="idx_campaign_external_id" tableName="campaign">
+            <column name="external_id"/>
+        </createIndex>
+        <createIndex indexName="idx_ad_set_external_id" tableName="ad_set">
+            <column name="external_id"/>
+        </createIndex>
+        <createIndex indexName="idx_ad_set_campaign_id" tableName="ad_set">
+            <column name="campaign_id"/>
+        </createIndex>
+        <createIndex indexName="idx_ad_external_id" tableName="ad">
+            <column name="external_id"/>
+        </createIndex>
+        <createIndex indexName="idx_ad_ad_set_id" tableName="ad">
+            <column name="ad_set_id"/>
+        </createIndex>
+        <createIndex indexName="idx_lead_form_external_id" tableName="lead_form">
+            <column name="external_id"/>
+        </createIndex>
+
+        <!-- crm_events_reminders & crm_notifications -->
+        <createIndex indexName="idx_crm_events_due_lookup" tableName="crm_events_reminders">
+            <column name="is_completed"/>
+            <column name="notification_sent"/>
+            <column name="event_date"/>
+        </createIndex>
+        <createIndex indexName="idx_crm_notifications_user_read_created" tableName="crm_notifications">
+            <column name="user_id"/>
+            <column name="is_read"/>
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

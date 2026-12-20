@@ -57,4 +57,5 @@
     <include file="config/liquibase/changelog/20261217000000_visa_type_mpharm_mpt.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261217010000_category_roles.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261217020000_meta_lead_inbox.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261220000000_add_performance_indexes.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>
