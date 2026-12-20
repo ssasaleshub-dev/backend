@@ -58,4 +58,5 @@
     <include file="config/liquibase/changelog/20261217010000_category_roles.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261217020000_meta_lead_inbox.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261220000000_add_performance_indexes.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261219000000_meta_capi_event_dataset.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

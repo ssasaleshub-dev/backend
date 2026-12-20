@@ -88,11 +88,12 @@ public class MetaConversionsClient {
     }
 
     /**
-     * Sends one stage change and keeps a record of it. Does nothing when the token is not set, when there is nothing
-     * to match the person with, or when Meta already has this stage for this lead.
+     * Sends one stage change to the Meta account the lead's page belongs to, and keeps a record of it. Does nothing when
+     * that account has no token, when there is nothing to match the person with, or when Meta already has this stage.
      */
-    public Mono<Void> sendStageChange(Long leadId, LeadStatus status, String metaLeadId, String phone, String email) {
-        if (!properties.isEnabled()) {
+    public Mono<Void> sendStageChange(Long leadId, LeadStatus status, String metaLeadId, String phone, String email, String pageId) {
+        MetaCapiProperties.Target target = properties.targetForPage(pageId);
+        if (target == null) {
             return Mono.empty();
         }
         Map<String, Object> userData = new HashMap<>();
@@ -137,7 +138,7 @@ public class MetaConversionsClient {
                     LOG.debug("Meta CAPI: '{}' already sent for lead {}, skipping", name, leadId);
                     return Mono.<Void>empty();
                 }
-                return eventLog.record(leadId, name, body).flatMap(id -> post(id, name, body));
+                return eventLog.record(leadId, name, body, target.datasetId()).flatMap(id -> post(target, id, name, body));
             })
             .onErrorResume(e -> {
                 LOG.warn("Meta CAPI: could not record '{}': {}", name, e.getMessage());
@@ -145,18 +146,22 @@ public class MetaConversionsClient {
             });
     }
 
-    /** Sends a saved event again (used by the retry job and the Retry buttons). */
-    public Mono<Void> resend(Long id, String body) {
+    /** Sends a saved event again, to the same account as the first time (used by the retry job and the Retry buttons). */
+    public Mono<Void> resend(Long id, String body, String datasetId) {
         if (!properties.isEnabled()) {
             return Mono.empty();
         }
-        return post(id, "retry", body);
+        MetaCapiProperties.Target target = properties.targetForDataset(datasetId);
+        if (target == null) {
+            return eventLog.markFailed(id, "The Meta account for this event is not set up on the server");
+        }
+        return post(target, id, "retry", body);
     }
 
-    private Mono<Void> post(Long id, String name, String body) {
+    private Mono<Void> post(MetaCapiProperties.Target target, Long id, String name, String body) {
         return webClient
             .post()
-            .uri("/{version}/{dataset}/events?access_token={token}", properties.getApiVersion(), properties.getDatasetId(), properties.getAccessToken())
+            .uri("/{version}/{dataset}/events?access_token={token}", properties.getApiVersion(), target.datasetId(), target.accessToken())
             .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
             .bodyValue(body)
             .retrieve()

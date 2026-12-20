@@ -128,7 +128,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
                             // Tell Meta about the new stage in the background; a failure here never blocks the user
                             if (dto.getStatus() != null) {
                                 metaConversionsClient
-                                    .sendStageChange(dto.getId(), dto.getStatus(), dto.getExternalId(), dto.getPhoneNumber(), dto.getEmail())
+                                    .sendStageChange(dto.getId(), dto.getStatus(), dto.getExternalId(), dto.getPhoneNumber(), dto.getEmail(), dto.getMetaPageId())
                                     .subscribe();
                             }
                         });

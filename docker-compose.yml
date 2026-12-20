@@ -46,6 +46,10 @@ services:
       GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-https://ssasaleshub.cloud/api/integrations/google/callback}"
       META_CAPI_ACCESS_TOKEN: "${META_CAPI_ACCESS_TOKEN:-}"
       META_CAPI_DATASET_ID: "${META_CAPI_DATASET_ID:-1377483531227746}"
+      META_CAPI_2_NAME: "${META_CAPI_2_NAME:-Second account}"
+      META_CAPI_2_PAGE_IDS: "${META_CAPI_2_PAGE_IDS:-}"
+      META_CAPI_2_DATASET_ID: "${META_CAPI_2_DATASET_ID:-}"
+      META_CAPI_2_ACCESS_TOKEN: "${META_CAPI_2_ACCESS_TOKEN:-}"
     ports:
       - "8080:8080"
     healthcheck:

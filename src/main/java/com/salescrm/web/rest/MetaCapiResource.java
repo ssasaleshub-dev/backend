@@ -45,6 +45,11 @@ public class MetaCapiResource {
                 Map<String, Object> out = new HashMap<>();
                 out.put("enabled", properties.isEnabled());
                 out.put("datasetId", properties.getDatasetId());
+                // Names and dataset ids only: the tokens never leave the server
+                out.put(
+                    "accounts",
+                    properties.targets().stream().map(t -> Map.of("name", t.name(), "datasetId", t.datasetId())).toList()
+                );
                 out.put("sent", counts.getOrDefault("SENT", 0L));
                 out.put("failed", counts.getOrDefault("FAILED", 0L));
                 out.put("pending", counts.getOrDefault("PENDING", 0L));
@@ -62,7 +67,7 @@ public class MetaCapiResource {
         return leadAccessService
             .requireAdmin()
             .then(events.findById(id))
-            .flatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload"))))
+            .flatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload")), (String) row.get("dataset_id")))
             .thenReturn(Map.of("status", "done"));
     }
 
@@ -73,7 +78,7 @@ public class MetaCapiResource {
             .then(
                 events
                     .failed()
-                    .concatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload"))))
+                    .concatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload")), (String) row.get("dataset_id")))
                     .then()
             )
             .thenReturn(Map.of("status", "done"));

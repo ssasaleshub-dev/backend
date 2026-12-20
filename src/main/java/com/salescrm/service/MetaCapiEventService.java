@@ -33,11 +33,12 @@ public class MetaCapiEventService {
             .defaultIfEmpty(false);
     }
 
-    public Mono<Long> record(Long leadId, String eventName, String payload) {
+    public Mono<Long> record(Long leadId, String eventName, String payload, String datasetId) {
         DatabaseClient.GenericExecuteSpec spec = db
-            .sql("INSERT INTO meta_capi_event (lead_id, event_name, status, payload) VALUES (:l, :e, 'PENDING', :p) RETURNING id")
+            .sql("INSERT INTO meta_capi_event (lead_id, event_name, status, payload, dataset_id) VALUES (:l, :e, 'PENDING', :p, :d) RETURNING id")
             .bind("e", eventName)
-            .bind("p", payload);
+            .bind("p", payload)
+            .bind("d", datasetId);
         spec = leadId == null ? spec.bindNull("l", Long.class) : spec.bind("l", leadId);
         return spec.map((row, meta) -> row.get("id", Long.class)).one();
     }
@@ -69,23 +70,23 @@ public class MetaCapiEventService {
     /** Failed events whose retry time has come. */
     public Flux<Map<String, Object>> dueForRetry() {
         return db
-            .sql("SELECT id, payload FROM meta_capi_event WHERE (status = 'FAILED' AND next_retry_at IS NOT NULL AND next_retry_at <= now()) OR (status = 'PENDING' AND created_at < now() - interval '10 minutes') ORDER BY id LIMIT 50")
+            .sql("SELECT id, payload, dataset_id FROM meta_capi_event WHERE (status = 'FAILED' AND next_retry_at IS NOT NULL AND next_retry_at <= now()) OR (status = 'PENDING' AND created_at < now() - interval '10 minutes') ORDER BY id LIMIT 50")
             .fetch()
             .all();
     }
 
     public Flux<Map<String, Object>> failed() {
-        return db.sql("SELECT id, payload FROM meta_capi_event WHERE status = 'FAILED' ORDER BY id LIMIT 200").fetch().all();
+        return db.sql("SELECT id, payload, dataset_id FROM meta_capi_event WHERE status = 'FAILED' ORDER BY id LIMIT 200").fetch().all();
     }
 
     public Mono<Map<String, Object>> findById(Long id) {
-        return db.sql("SELECT id, payload FROM meta_capi_event WHERE id = :id").bind("id", id).fetch().one();
+        return db.sql("SELECT id, payload, dataset_id FROM meta_capi_event WHERE id = :id").bind("id", id).fetch().one();
     }
 
     public Flux<Map<String, Object>> latest(int limit) {
         return db
             .sql(
-                "SELECT id, lead_id, event_name, status, attempts, last_error, created_at, sent_at, next_retry_at " +
+                "SELECT id, lead_id, event_name, dataset_id, status, attempts, last_error, created_at, sent_at, next_retry_at " +
                 "FROM meta_capi_event ORDER BY id DESC LIMIT :n"
             )
             .bind("n", Math.max(1, Math.min(limit, 500)))

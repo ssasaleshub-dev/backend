@@ -24,7 +24,7 @@ public class MetaCapiRetryScheduler {
     public void retryFailed() {
         events
             .dueForRetry()
-            .concatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload"))))
+            .concatMap(row -> client.resend(((Number) row.get("id")).longValue(), String.valueOf(row.get("payload")), (String) row.get("dataset_id")))
             .doOnError(e -> LOG.warn("Meta CAPI retry run failed: {}", e.getMessage()))
             .onErrorResume(e -> reactor.core.publisher.Mono.empty())
             .subscribe();
