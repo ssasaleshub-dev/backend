@@ -93,7 +93,7 @@ class NotificationResourceTest {
 
         when(crmNotificationService.getNotifications(eq("user1"), eq(false))).thenReturn(Flux.just(n));
 
-        ResponseEntity<List<CrmNotification>> response = asAdmin(notificationResource.getNotifications("user1", false)).block();
+        ResponseEntity<List<CrmNotification>> response = asAdmin(notificationResource.getNotifications("user1", false, null)).block();
 
         assertThat(response).isNotNull();
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -105,7 +105,7 @@ class NotificationResourceTest {
     void staffRequestingAnotherInboxGetsTheirOwn() {
         when(crmNotificationService.getNotifications(eq("user1"), eq(false))).thenReturn(Flux.empty());
 
-        asStaff(notificationResource.getNotifications("someone-else", false), "user1").block();
+        asStaff(notificationResource.getNotifications("someone-else", false, null), "user1").block();
 
         verify(crmNotificationService).getNotifications(eq("user1"), eq(false));
         verify(crmNotificationService, never()).getNotifications(eq("someone-else"), any());
