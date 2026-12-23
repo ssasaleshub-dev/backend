@@ -42,6 +42,11 @@ public final class LeadAccessScope {
         return admin;
     }
 
+    /** Leads created before this moment are hidden from this user; null = no limit (always null for admins). */
+    public Instant getCreatedCutoff() {
+        return admin ? null : staffCutoff;
+    }
+
     /** The role that opens a lead of this category, or null when the lead has no known category. */
     static String roleFor(String visaType) {
         if (visaType == null || visaType.isBlank()) return null;
