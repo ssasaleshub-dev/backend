@@ -60,4 +60,5 @@
     <include file="config/liquibase/changelog/20261220000000_add_performance_indexes.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261219000000_meta_capi_event_dataset.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261223000000_lead_number.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261224000000_lead_backup.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

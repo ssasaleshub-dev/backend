@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Daily lead backup by email: its settings (app_setting) and one row for every backup sent.
+        The SKIPPED row makes the first email go out after the next midnight, not during the deploy.
+    -->
+    <changeSet id="20261224000000-1" author="salescrm">
+        <sql>
+            CREATE TABLE lead_backup_log (
+                id          BIGSERIAL PRIMARY KEY,
+                backup_date DATE NOT NULL,
+                kind        VARCHAR(10) NOT NULL,
+                status      VARCHAR(10) NOT NULL,
+                attempts    INTEGER NOT NULL DEFAULT 1,
+                total_leads INTEGER,
+                new_leads   INTEGER,
+                recipients  TEXT,
+                error       VARCHAR(500),
+                started_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                finished_at TIMESTAMP WITH TIME ZONE
+            );
+            CREATE UNIQUE INDEX ux_lead_backup_log__daily ON lead_backup_log (backup_date) WHERE kind = 'DAILY';
+            INSERT INTO lead_backup_log (backup_date, kind, status)
+            VALUES ((now() AT TIME ZONE 'Asia/Kolkata')::date - 1, 'DAILY', 'SKIPPED');
+            INSERT INTO app_setting (setting_key, setting_value) VALUES
+                ('lead_backup_enabled', 'true'),
+                ('lead_backup_emails', 'ssaeducation004@gmail.com')
+            ON CONFLICT (setting_key) DO NOTHING;
+        </sql>
+        <rollback>
+            <sql>
+                DROP TABLE lead_backup_log;
+                DELETE FROM app_setting WHERE setting_key IN ('lead_backup_enabled', 'lead_backup_emails');
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

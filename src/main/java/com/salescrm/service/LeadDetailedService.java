@@ -27,6 +27,11 @@ public interface LeadDetailedService {
     Flux<LeadDetailedDTO> findAllDetailed(String visaTypeFilter);
 
     /**
+     * Every lead, newest first, whoever is signed in. Only for the daily backup job: never return this from an endpoint.
+     */
+    Flux<LeadDetailedDTO> findAllForBackup();
+
+    /**
      * Finds a single detailed lead by primary ID.
      *
      * @param id lead ID

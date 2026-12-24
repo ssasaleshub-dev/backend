@@ -55,13 +55,18 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             .flatMapMany(scope -> loadLookups().flatMapMany(lk -> leadRepository.findAll()
                 .map(lead -> lk.build(lead))
                 .filter(lead -> scope.isVisible(lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
-                .sort((a, b) -> {
-                    if (a.getCreatedTime() == null && b.getCreatedTime() == null) return 0;
-                    if (a.getCreatedTime() == null) return 1;
-                    if (b.getCreatedTime() == null) return -1;
-                    return b.getCreatedTime().compareTo(a.getCreatedTime());
-                }))
+                .sort(NEWEST_FIRST))
             );
+    }
+
+    private static final java.util.Comparator<LeadDetailedDTO> NEWEST_FIRST = java.util.Comparator.comparing(
+        LeadDetailedDTO::getCreatedTime,
+        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())
+    );
+
+    @Override
+    public Flux<LeadDetailedDTO> findAllForBackup() {
+        return loadLookups().flatMapMany(lk -> leadRepository.findAll().map(lk::build)).sort(NEWEST_FIRST);
     }
 
     /** Preferences, ad sets and campaigns are read once for the whole list instead of once per lead. */

@@ -24,6 +24,27 @@ public class AppSettingService {
         this.db = db;
     }
 
+    /** A saved setting; empty text when it was never saved. */
+    public Mono<String> get(String key) {
+        return db
+            .sql("SELECT setting_value FROM app_setting WHERE setting_key = :k")
+            .bind("k", key)
+            .map((row, meta) -> row.get("setting_value", String.class))
+            .one()
+            .defaultIfEmpty("");
+    }
+
+    public Mono<Void> put(String key, String value) {
+        return db
+            .sql(
+                "INSERT INTO app_setting (setting_key, setting_value, updated_at) VALUES (:k, :v, now()) " +
+                "ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = now()"
+            )
+            .bind("k", key)
+            .bind("v", value)
+            .then();
+    }
+
     /** The date (yyyy-MM-dd) from which staff see leads; empty when staff see every lead. */
     public Mono<String> getStaffLeadCutoffDate() {
         return db
