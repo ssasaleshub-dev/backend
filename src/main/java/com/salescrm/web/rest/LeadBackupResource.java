@@ -1,46 +1,42 @@
 package com.salescrm.web.rest;
 
-import com.salescrm.service.LeadAccessService;
+import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.service.LeadBackupService;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 
-/** Settings of the daily lead backup email. Admins only: the file has every customer's details. */
+/** Settings of the daily lead backup email. Super admins only: the file has every customer's details. */
 @RestController
 @RequestMapping("/api/app-settings/lead-backup")
+@PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
 public class LeadBackupResource {
 
     public record SaveRequest(boolean enabled, List<String> emails) {}
 
     private final LeadBackupService service;
-    private final LeadAccessService leadAccessService;
 
-    public LeadBackupResource(LeadBackupService service, LeadAccessService leadAccessService) {
+    public LeadBackupResource(LeadBackupService service) {
         this.service = service;
-        this.leadAccessService = leadAccessService;
     }
 
     @GetMapping
     public Mono<LeadBackupService.Settings> get() {
-        return leadAccessService.requireAdmin().then(Mono.defer(service::getSettings));
+        return service.getSettings();
     }
 
     @PutMapping
     public Mono<LeadBackupService.Settings> save(@RequestBody SaveRequest body) {
-        return leadAccessService
-            .requireAdmin()
-            .then(Mono.defer(() -> service.saveSettings(body.enabled(), body.emails())))
+        return Mono.defer(() -> service.saveSettings(body.enabled(), body.emails()))
             .onErrorMap(IllegalArgumentException.class, LeadBackupResource::badRequest);
     }
 
     @PostMapping("/send-now")
     public Mono<LeadBackupService.Entry> sendNow() {
-        return leadAccessService
-            .requireAdmin()
-            .then(Mono.defer(service::sendNow))
+        return Mono.defer(service::sendNow)
             .onErrorMap(IllegalArgumentException.class, LeadBackupResource::badRequest);
     }
 
