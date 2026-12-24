@@ -75,9 +75,9 @@ final class LeadBackupWorkbook {
         return type == null || type.isBlank() ? "Not set" : CATEGORY.getOrDefault(type.trim().toUpperCase(Locale.ROOT), words(type));
     }
 
-    static byte[] create(List<LeadDetailedDTO> all, List<LeadDetailedDTO> fresh, LocalDate day, Map<String, String> staffNames)
+    static byte[] create(List<LeadDetailedDTO> all, List<LeadDetailedDTO> fresh, LocalDate day, Map<String, String> staffNames, Map<Long, String> followUps)
         throws IOException {
-        List<Column> columns = columns(staffNames);
+        List<Column> columns = columns(staffNames, followUps);
         try (SXSSFWorkbook book = new SXSSFWorkbook(100); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             CellStyle head = book.createCellStyle();
             Font bold = book.createFont();
@@ -140,7 +140,7 @@ final class LeadBackupWorkbook {
         sheet.setAutoFilter(new CellRangeAddress(0, Math.max(leads.size(), 1), 0, columns.size() - 1));
     }
 
-    private static List<Column> columns(Map<String, String> staffNames) {
+    private static List<Column> columns(Map<String, String> staffNames, Map<Long, String> followUps) {
         return List.of(
             new Column("Lead No", 10, LeadDetailedDTO::getLeadNumber),
             new Column("Name", 26, LeadDetailedDTO::getCustomerName),
@@ -165,6 +165,7 @@ final class LeadBackupWorkbook {
             new Column("Payment status", 16, l -> sentence(l.getPaymentStatus())),
             new Column("Payment details", 26, LeadDetailedDTO::getPaymentDetails),
             new Column("Closing date", 18, l -> words(l.getClosingDate())),
+            new Column("Follow-ups", 50, l -> l.getId() == null ? "" : followUps.get(l.getId())),
             new Column("Notes", 60, l -> notes(l.getNotes())),
             new Column("Form answers", 60, l -> answers(l.getMetaFormResponses()))
         );

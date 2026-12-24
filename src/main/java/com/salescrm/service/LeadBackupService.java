@@ -193,8 +193,8 @@ public class LeadBackupService {
     }
 
     private Mono<Entry> deliver(Long id, LocalDate day, List<String> to) {
-        return Mono.zip(leads.findAllForBackup().collectList(), staffNames())
-            .flatMap(t -> Mono.fromCallable(() -> email(day, to, t.getT1(), t.getT2())).subscribeOn(Schedulers.boundedElastic()))
+        return Mono.zip(leads.findAllForBackup().collectList(), staffNames(), followUps())
+            .flatMap(t -> Mono.fromCallable(() -> email(day, to, t.getT1(), t.getT2(), t.getT3())).subscribeOn(Schedulers.boundedElastic()))
             .map(sent -> new Outcome(sent, null))
             .onErrorResume(e -> {
                 LOG.warn("[LeadBackup] Backup of {} not sent: {}", day, e.getMessage());
@@ -207,7 +207,8 @@ public class LeadBackupService {
             );
     }
 
-    private Sent email(LocalDate day, List<String> to, List<LeadDetailedDTO> all, Map<String, String> names) throws Exception {
+    private Sent email(LocalDate day, List<String> to, List<LeadDetailedDTO> all, Map<String, String> names, Map<Long, String> followUps)
+        throws Exception {
         Instant from = day.atStartOfDay(LeadBackupWorkbook.IST).toInstant();
         Instant until = day.plusDays(1).atStartOfDay(LeadBackupWorkbook.IST).toInstant();
         List<LeadDetailedDTO> fresh = all
@@ -217,7 +218,7 @@ public class LeadBackupService {
                 return at != null && !at.isBefore(from) && at.isBefore(until);
             })
             .toList();
-        byte[] file = LeadBackupWorkbook.create(all, fresh, day, names);
+        byte[] file = LeadBackupWorkbook.create(all, fresh, day, names, followUps);
         String subject = "Lead backup - " + DAY.format(day) + " (" + all.size() + " leads, " + fresh.size() + " new)";
 
         MimeMessage message = mailSender.createMimeMessage();
@@ -264,6 +265,18 @@ public class LeadBackupService {
             .all()
             .filter(u -> u[1] != null && !u[1].isBlank())
             .collectMap(u -> u[0], u -> u[1]);
+    }
+
+    /** Every lead's follow-ups as one text, a line for each. */
+    private Mono<Map<Long, String>> followUps() {
+        return db
+            .sql(
+                "SELECT lead_id, string_agg(CONCAT_WS(' - ', step || '. ' || COALESCE(to_char(follow_up_date, 'DD Mon YYYY'), 'No date'), feedback), " +
+                "E'\\n' ORDER BY step) AS lines FROM lead_follow_up GROUP BY lead_id"
+            )
+            .map(row -> Map.entry(row.get("lead_id", Long.class), row.get("lines", String.class)))
+            .all()
+            .collectMap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
     private static Entry toEntry(Readable row) {

@@ -49,7 +49,7 @@ class LeadBackupWorkbookTest {
 
     @Test
     void writesLeadsTheWayTheScreensShowThem() throws Exception {
-        byte[] file = LeadBackupWorkbook.create(List.of(lead()), List.of(), LocalDate.of(2026, 12, 23), Map.of("ravi1", "Ravi K"));
+        byte[] file = LeadBackupWorkbook.create(List.of(lead()), List.of(), LocalDate.of(2026, 12, 23), Map.of("ravi1", "Ravi K"), Map.of(987654L, "1. 24 Dec 2026 - Call after 5"));
         try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(file))) {
             Sheet all = book.getSheet("All leads");
             assertThat(cell(all, 1, "Lead No")).isEqualTo("1001");
@@ -61,6 +61,7 @@ class LeadBackupWorkbookTest {
             assertThat(cell(all, 1, "Call status")).isEqualTo("RNR");
             assertThat(cell(all, 1, "Lead quality")).isEqualTo("Hot");
             assertThat(cell(all, 1, "Lead owner")).isEqualTo("Ravi K");
+            assertThat(cell(all, 1, "Follow-ups")).isEqualTo("1. 24 Dec 2026 - Call after 5");
             assertThat(cell(all, 1, "Notes")).isEqualTo("[2026-12-23 10:00 · ravi1] [Call Outcome: Not answered] no reply\nWants May intake");
             assertThat(cell(all, 1, "Form answers")).isEqualTo("Your degree?: completed ug");
             for (var c : all.getRow(1)) assertThat(c.toString()).doesNotContain("987654");
@@ -72,7 +73,7 @@ class LeadBackupWorkbookTest {
     void emptyLeadAndVeryLongNoteDoNotBreakTheFile() throws Exception {
         LeadDetailedDTO longNote = lead();
         longNote.setNotes("x".repeat(50_000));
-        byte[] file = LeadBackupWorkbook.create(List.of(new LeadDetailedDTO(), longNote), List.of(longNote), LocalDate.of(2026, 1, 1), Map.of());
+        byte[] file = LeadBackupWorkbook.create(List.of(new LeadDetailedDTO(), longNote), List.of(longNote), LocalDate.of(2026, 1, 1), Map.of(), Map.of());
         try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(file))) {
             assertThat(cell(book.getSheet("All leads"), 1, "Lead owner")).isEqualTo("Unassigned");
             assertThat(cell(book.getSheet("All leads"), 2, "Notes")).hasSize(32_001);

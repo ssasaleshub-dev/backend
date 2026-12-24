@@ -1,0 +1,50 @@
+package com.salescrm.web.rest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+
+import com.salescrm.service.LeadAccessService;
+import com.salescrm.service.LeadFollowUpService;
+import com.salescrm.service.dto.LeadFollowUpDTO;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+class LeadFollowUpResourceTest {
+
+    private final LeadFollowUpService service = mock(LeadFollowUpService.class);
+    private final LeadAccessService access = mock(LeadAccessService.class);
+    private final LeadFollowUpResource resource = new LeadFollowUpResource(service, access);
+
+    @Test
+    void savesAndAnswersWithAllFollowUps() {
+        var change = List.of(new LeadFollowUpDTO(2, LocalDate.of(2026, 12, 26), "Asked to call back"));
+        when(access.checkLeadAccess(958L)).thenReturn(Mono.empty());
+        when(service.save(958L, change)).thenReturn(Mono.empty());
+        when(service.findByLead(958L)).thenReturn(Flux.fromIterable(change));
+        assertThat(resource.save("958", change).block()).isEqualTo(change);
+    }
+
+    @Test
+    void someoneWithoutThisLeadCanNeitherReadNorSave() {
+        when(access.checkLeadAccess(958L)).thenReturn(Mono.error(new AccessDeniedException("no")));
+        assertThatThrownBy(() -> resource.get("958").block()).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> resource.save("958", List.of()).block()).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void refusesWrongNumbersAndTooLongFeedback() {
+        for (var bad : List.of(
+            new LeadFollowUpDTO(0, null, "x"),
+            new LeadFollowUpDTO(7, null, "x"),
+            new LeadFollowUpDTO(1, null, "x".repeat(LeadFollowUpService.MAX_FEEDBACK + 1))
+        )) assertThatThrownBy(() -> resource.save("958", List.of(bad)).block()).isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(service, access);
+    }
+}
