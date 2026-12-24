@@ -11,6 +11,7 @@ public class LeadSqlHelper {
     public static List<Expression> getColumns(Table table, String columnPrefix) {
         List<Expression> columns = new ArrayList<>();
         columns.add(Column.aliased("id", table, columnPrefix + "_id"));
+        columns.add(Column.aliased("lead_number", table, columnPrefix + "_lead_number"));
         columns.add(Column.aliased("external_id", table, columnPrefix + "_external_id"));
         columns.add(Column.aliased("created_time", table, columnPrefix + "_created_time"));
         columns.add(Column.aliased("is_organic", table, columnPrefix + "_is_organic"));

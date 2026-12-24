@@ -183,6 +183,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     private LeadDetailedDTO buildDto(Lead lead, LeadPreference pref, AdSet adSet, Campaign camp) {
         LeadDetailedDTO dto = new LeadDetailedDTO();
         dto.setId(lead.getId());
+        dto.setLeadNumber(lead.getLeadNumber());
         dto.setExternalId(lead.getExternalId());
         dto.setCreatedTime(lead.getCreatedTime());
         dto.setIsOrganic(lead.getIsOrganic());

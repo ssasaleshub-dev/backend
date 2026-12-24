@@ -8,6 +8,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.ReadOnlyProperty;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
@@ -24,6 +25,11 @@ public class Lead implements Serializable {
     @Id
     @Column("id")
     private Long id;
+
+    /** The number people use for this lead (starting at 1001). Only the database gives it out; saving never changes it. */
+    @ReadOnlyProperty
+    @Column("lead_number")
+    private Long leadNumber;
 
     @NotNull(message = "must not be null")
     @Column("external_id")
@@ -125,6 +131,14 @@ public class Lead implements Serializable {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public Long getLeadNumber() {
+        return this.leadNumber;
+    }
+
+    public void setLeadNumber(Long leadNumber) {
+        this.leadNumber = leadNumber;
     }
 
     public String getExternalId() {

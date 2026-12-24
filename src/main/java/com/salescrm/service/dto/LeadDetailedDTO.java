@@ -15,6 +15,7 @@ public class LeadDetailedDTO implements Serializable {
 
     private Long id;
     private String encryptedId;
+    private Long leadNumber;
     private String externalId;
     private Instant createdTime;
     private Boolean isOrganic;
@@ -393,6 +394,14 @@ public class LeadDetailedDTO implements Serializable {
 
     public void setAssignedTo(String assignedTo) {
         this.assignedTo = assignedTo;
+    }
+
+    public Long getLeadNumber() {
+        return leadNumber;
+    }
+
+    public void setLeadNumber(Long leadNumber) {
+        this.leadNumber = leadNumber;
     }
 
     public String getEncryptedId() {

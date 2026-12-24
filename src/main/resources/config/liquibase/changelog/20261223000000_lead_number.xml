@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        A number people can say and write for a lead (starting at 1001), separate from the database id.
+        Existing leads are numbered from the oldest on. New leads get the next number from the database
+        itself, whichever way they come in. A number is never used again, also not after a delete.
+    -->
+    <changeSet id="20261223000000-1" author="salescrm">
+        <sql>
+            CREATE SEQUENCE lead_number_seq START WITH 1001;
+            ALTER TABLE lead ADD COLUMN lead_number BIGINT;
+            UPDATE lead SET lead_number = 1000 + numbered.place
+            FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY COALESCE(created_time, created_at), id) AS place FROM lead) numbered
+            WHERE lead.id = numbered.id;
+            SELECT setval('lead_number_seq', (SELECT COALESCE(MAX(lead_number), 1000) + 1 FROM lead), false);
+            ALTER TABLE lead ALTER COLUMN lead_number SET DEFAULT nextval('lead_number_seq');
+            ALTER TABLE lead ALTER COLUMN lead_number SET NOT NULL;
+            ALTER TABLE lead ADD CONSTRAINT ux_lead__lead_number UNIQUE (lead_number);
+            ALTER SEQUENCE lead_number_seq OWNED BY lead.lead_number;
+        </sql>
+        <rollback>
+            <sql>ALTER TABLE lead DROP COLUMN lead_number;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

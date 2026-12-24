@@ -28,6 +28,7 @@ public class LeadRowMapper implements BiFunction<Row, String, Lead> {
     public Lead apply(Row row, String prefix) {
         Lead entity = new Lead();
         entity.setId(converter.fromRow(row, prefix + "_id", Long.class));
+        entity.setLeadNumber(converter.fromRow(row, prefix + "_lead_number", Long.class));
         entity.setExternalId(converter.fromRow(row, prefix + "_external_id", String.class));
         entity.setCreatedTime(converter.fromRow(row, prefix + "_created_time", Instant.class));
         entity.setIsOrganic(converter.fromRow(row, prefix + "_is_organic", Boolean.class));
