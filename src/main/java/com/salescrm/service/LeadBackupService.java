@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
-import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,7 +32,6 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.util.HtmlUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.retry.Retry;
@@ -227,7 +225,7 @@ public class LeadBackupService {
         helper.setFrom(new InternetAddress(mailUsername, "SSA Saleshub", StandardCharsets.UTF_8.name()));
         helper.setTo(to.toArray(String[]::new));
         helper.setSubject(subject);
-        helper.setText(body(day, all.size(), fresh), true);
+        helper.setText(LeadBackupMail.text(day, all.size(), fresh), LeadBackupMail.html(day, all.size(), fresh));
         helper.addAttachment(
             "SSA-Leads-" + DAY.format(day).replace(' ', '-') + ".xlsx",
             new ByteArrayResource(file),
@@ -243,25 +241,6 @@ public class LeadBackupService {
         notificationLog.record(NotificationLogService.EMAIL, "LEAD_BACKUP", recipients, subject, null, NotificationLogService.SENT, null, null, null);
         LOG.info("[LeadBackup] Backup of {} sent: {} leads, {} new", day, all.size(), fresh.size());
         return new Sent(all.size(), fresh.size());
-    }
-
-    private static String body(LocalDate day, int total, List<LeadDetailedDTO> fresh) {
-        Map<String, Integer> byCategory = new TreeMap<>();
-        fresh.forEach(l -> byCategory.merge(LeadBackupWorkbook.category(l), 1, Integer::sum));
-        StringBuilder rows = new StringBuilder();
-        byCategory.forEach((name, count) -> rows.append(row(name, count)));
-        return (
-            "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#1c1e21;line-height:1.5\">" +
-            "<p>Hello,</p><p>The lead backup for <b>" + DAY.format(day) + "</b> is attached as an Excel file.</p>" +
-            "<table style=\"border-collapse:collapse;font-size:14px\">" + row("All leads", total) + row("New leads on this day", fresh.size()) + "</table>" +
-            (rows.isEmpty() ? "" : "<p style=\"margin-bottom:4px\"><b>New leads by category</b></p><table style=\"border-collapse:collapse;font-size:14px\">" + rows + "</table>") +
-            "<p>The file has two sheets: all leads as they are now, and the new leads of this day.</p>" +
-            "<p style=\"color:#6b6f76;font-size:12px\">This file has customer details. Please do not forward it.</p></div>"
-        );
-    }
-
-    private static String row(String name, int count) {
-        return "<tr><td style=\"padding:3px 24px 3px 0\">" + HtmlUtils.htmlEscape(name) + "</td><td style=\"padding:3px 0\"><b>" + count + "</b></td></tr>";
     }
 
     private Mono<Entry> finish(Long id, String status, Sent sent, List<String> to, String error) {
