@@ -411,6 +411,14 @@ public class LeadImportServiceImpl implements LeadImportService {
             }));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.LeadAutoAssignService leadAutoAssignService;
+
+    /** A new lead goes to the person who handles its program; a chosen person is never replaced. */
+    private Mono<LeadPreference> saveNew(LeadPreference pref) {
+        return (leadAutoAssignService == null ? Mono.just(pref) : leadAutoAssignService.fill(pref)).flatMap(leadPreferenceRepository::save);
+    }
+
     private Mono<Lead> saveOrUpdatePreference(ExcelLeadRowDTO row, Lead lead) {
         if (lead == null || lead.getId() == null) {
             return Mono.justOrEmpty(lead);
@@ -452,7 +460,7 @@ public class LeadImportServiceImpl implements LeadImportService {
                 }
                 pref.setPurchaseTimeline(row.getPlanningToBuy());
                 pref.setCreatedAt(lead.getCreatedTime() != null ? lead.getCreatedTime() : Instant.now());
-                return leadPreferenceRepository.save(pref).thenReturn(lead);
+                return saveNew(pref).thenReturn(lead);
             }));
     }
 

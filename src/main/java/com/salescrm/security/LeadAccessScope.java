@@ -48,7 +48,7 @@ public final class LeadAccessScope {
     }
 
     /** The role that opens a lead of this category, or null when the lead has no known category. */
-    static String roleFor(String visaType) {
+    public static String roleFor(String visaType) {
         if (visaType == null || visaType.isBlank()) return null;
         String v = visaType.trim().toUpperCase();
         if (v.contains("LLB")) return AuthoritiesConstants.LLB;

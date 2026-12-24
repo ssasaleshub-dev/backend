@@ -519,6 +519,14 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
         return campaignProgramService.visaTypeForExternalId(row.getCampaignId()).switchIfEmpty(fallback);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.LeadAutoAssignService leadAutoAssignService;
+
+    /** A new lead goes to the person who handles its program; a chosen person is never replaced. */
+    private Mono<LeadPreference> saveNew(LeadPreference pref) {
+        return (leadAutoAssignService == null ? Mono.just(pref) : leadAutoAssignService.fill(pref)).flatMap(leadPreferenceRepository::save);
+    }
+
     private Mono<Lead> savePreference(ExcelLeadRowDTO row, Lead lead) {
         if (lead == null || lead.getId() == null) {
             return Mono.justOrEmpty(lead);
@@ -542,7 +550,7 @@ public class FacebookLeadServiceImpl implements FacebookLeadService {
 
                 return visaTypeForAsync(row).flatMap(vt -> {
                     pref.setVisaType(vt);
-                    return leadPreferenceRepository.save(pref);
+                    return saveNew(pref);
                 });
             }))
             .thenReturn(lead);
