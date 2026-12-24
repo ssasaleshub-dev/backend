@@ -2,6 +2,7 @@ package com.salescrm.repository;
 
 import com.salescrm.domain.Lead;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.r2dbc.repository.Modifying;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
 import org.springframework.stereotype.Repository;
@@ -17,6 +18,11 @@ public interface LeadRepository extends ReactiveCrudRepository<Lead, Long>, Lead
     Flux<Lead> findAllBy(Pageable pageable);
 
     Mono<Lead> findByExternalId(String externalId);
+
+    /** Changes only this column; an empty text takes the mark off. */
+    @Modifying
+    @Query("UPDATE lead SET lead_quality = NULLIF(:quality, '') WHERE id = :id")
+    Mono<Integer> updateQuality(Long id, String quality);
 
     @Override
     Mono<Lead> findOneWithEagerRelationships(Long id);

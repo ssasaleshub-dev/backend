@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.service.LeadDetailedService;
 import com.salescrm.service.dto.LeadDetailedDTO;
+import com.salescrm.service.dto.LeadQualityUpdateDTO;
 import com.salescrm.service.dto.LeadStatusUpdateDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,23 @@ class LeadManagementResourceTest {
     @BeforeEach
     void setUp() {
         leadManagementResource = new LeadManagementResource(leadDetailedService);
+    }
+
+    @Test
+    void qualityIsReadAndWrittenTheWayTheAppShowsIt() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        LeadDetailedDTO hot = new LeadDetailedDTO();
+        hot.setLeadQuality(LeadQuality.HOT);
+        assertThat(json.valueToTree(hot).get("leadQuality").asText()).isEqualTo("Hot");
+        assertThat(json.readValue("{\"quality\":\"Warm\"}", LeadQualityUpdateDTO.class).quality()).isEqualTo(LeadQuality.WARM);
+        assertThat(json.readValue("{\"quality\":null}", LeadQualityUpdateDTO.class).quality()).isNull();
+        org.junit.jupiter.api.Assertions.assertThrows(
+            com.fasterxml.jackson.core.JsonProcessingException.class,
+            () -> json.readValue("{\"quality\":\"Boiling\"}", LeadQualityUpdateDTO.class)
+        );
+
+        when(leadDetailedService.updateQuality(958L, LeadQuality.HOT)).thenReturn(Mono.just(hot));
+        assertThat(leadManagementResource.updateLeadQuality("958", new LeadQualityUpdateDTO(LeadQuality.HOT)).block().getBody()).isSameAs(hot);
     }
 
     @Test

@@ -25,6 +25,7 @@ class LeadBackupWorkbookTest {
         l.setPhoneNumber("+919000000001");
         l.setCreatedTime(Instant.parse("2026-12-23T18:29:00Z"));
         l.setStatus(LeadStatus.PROPOSAL_SENT);
+        l.setLeadQuality(com.salescrm.domain.enumeration.LeadQuality.HOT);
         l.setPlatform(PlatformType.IG);
         l.setVisaType("STUDY_VISA");
         l.setAssignedTo("Ravi1");
@@ -58,6 +59,7 @@ class LeadBackupWorkbookTest {
             assertThat(cell(all, 1, "Category")).isEqualTo("USA Visa");
             assertThat(cell(all, 1, "Lead status")).isEqualTo("Documents Received");
             assertThat(cell(all, 1, "Call status")).isEqualTo("RNR");
+            assertThat(cell(all, 1, "Lead quality")).isEqualTo("Hot");
             assertThat(cell(all, 1, "Lead owner")).isEqualTo("Ravi K");
             assertThat(cell(all, 1, "Notes")).isEqualTo("[2026-12-23 10:00 · ravi1] [Call Outcome: Not answered] no reply\nWants May intake");
             assertThat(cell(all, 1, "Form answers")).isEqualTo("Your degree?: completed ug");

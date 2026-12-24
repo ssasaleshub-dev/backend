@@ -1,6 +1,7 @@
 package com.salescrm.repository.rowmapper;
 
 import com.salescrm.domain.Lead;
+import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.domain.enumeration.PlatformType;
 import io.r2dbc.spi.Row;
@@ -29,6 +30,7 @@ public class LeadRowMapper implements BiFunction<Row, String, Lead> {
         Lead entity = new Lead();
         entity.setId(converter.fromRow(row, prefix + "_id", Long.class));
         entity.setLeadNumber(converter.fromRow(row, prefix + "_lead_number", Long.class));
+        entity.setLeadQuality(converter.fromRow(row, prefix + "_lead_quality", LeadQuality.class));
         entity.setExternalId(converter.fromRow(row, prefix + "_external_id", String.class));
         entity.setCreatedTime(converter.fromRow(row, prefix + "_created_time", Instant.class));
         entity.setIsOrganic(converter.fromRow(row, prefix + "_is_organic", Boolean.class));

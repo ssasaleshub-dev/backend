@@ -1,6 +1,7 @@
 package com.salescrm.domain;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.domain.enumeration.PlatformType;
 import jakarta.validation.constraints.*;
@@ -30,6 +31,11 @@ public class Lead implements Serializable {
     @ReadOnlyProperty
     @Column("lead_number")
     private Long leadNumber;
+
+    /** Hot, Warm or Cold. Written only by LeadRepository.updateQuality, so saving a lead can never wipe it. */
+    @ReadOnlyProperty
+    @Column("lead_quality")
+    private LeadQuality leadQuality;
 
     @NotNull(message = "must not be null")
     @Column("external_id")
@@ -131,6 +137,14 @@ public class Lead implements Serializable {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public LeadQuality getLeadQuality() {
+        return this.leadQuality;
+    }
+
+    public void setLeadQuality(LeadQuality leadQuality) {
+        this.leadQuality = leadQuality;
     }
 
     public Long getLeadNumber() {

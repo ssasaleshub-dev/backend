@@ -1,6 +1,7 @@
 package com.salescrm.service.impl;
 
 import com.salescrm.domain.*;
+import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.repository.*;
 import com.salescrm.security.LeadAccessScope;
@@ -143,6 +144,22 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
 
     @Override
     @Transactional
+    public Mono<LeadDetailedDTO> updateQuality(Long id, LeadQuality quality) {
+        return getAccessScope()
+            .flatMap(scope -> leadRepository.findById(id)
+                .flatMap(this::enrichLead)
+                .flatMap(lead -> {
+                    if (!scope.canAccess(lead.getVisaType(), lead.getAssignedTo(), createdOf(lead))) {
+                        return Mono.error(new AccessDeniedException("Unauthorized to modify this lead"));
+                    }
+                    lead.setLeadQuality(quality);
+                    return leadRepository.updateQuality(id, quality == null ? "" : quality.name()).thenReturn(lead);
+                })
+            );
+    }
+
+    @Override
+    @Transactional
     public Mono<LeadDetailedDTO> updateAssignment(Long id, String assignedTo) {
         // Only administrators may (re)assign leads to staff
         return leadAccessService.requireAdmin().then(leadRepository.findById(id))
@@ -189,6 +206,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         LeadDetailedDTO dto = new LeadDetailedDTO();
         dto.setId(lead.getId());
         dto.setLeadNumber(lead.getLeadNumber());
+        dto.setLeadQuality(lead.getLeadQuality());
         dto.setExternalId(lead.getExternalId());
         dto.setCreatedTime(lead.getCreatedTime());
         dto.setIsOrganic(lead.getIsOrganic());

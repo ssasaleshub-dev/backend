@@ -1,5 +1,6 @@
 package com.salescrm.service;
 
+import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.service.dto.LeadDetailedDTO;
 import reactor.core.publisher.Flux;
@@ -48,6 +49,11 @@ public interface LeadDetailedService {
      * @return Mono of updated LeadDetailedDTO
      */
     Mono<LeadDetailedDTO> updateStatus(Long id, LeadStatus status, String notes);
+
+    /**
+     * Marks a lead as Hot, Warm or Cold; null takes the mark off. Nothing else on the lead changes.
+     */
+    Mono<LeadDetailedDTO> updateQuality(Long id, LeadQuality quality);
 
     /**
      * Assigns a lead to a staff member.

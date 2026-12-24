@@ -24,6 +24,7 @@ public interface LeadMapper extends EntityMapper<LeadDTO, Lead> {
     @Mapping(target = "adId", source = "ad.id")
     @Mapping(target = "leadFormId", source = "leadForm.id")
     @Mapping(target = "leadNumber", ignore = true)
+    @Mapping(target = "leadQuality", ignore = true)
     Lead toEntity(LeadDTO dto);
 
     @Named("customerFullName")

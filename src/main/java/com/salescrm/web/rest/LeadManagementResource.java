@@ -2,6 +2,7 @@ package com.salescrm.web.rest;
 
 import com.salescrm.service.LeadDetailedService;
 import com.salescrm.service.dto.LeadDetailedDTO;
+import com.salescrm.service.dto.LeadQualityUpdateDTO;
 import com.salescrm.service.dto.LeadStatusUpdateDTO;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -89,6 +90,20 @@ public class LeadManagementResource {
             return Mono.just(ResponseEntity.notFound().build());
         }
         return leadDetailedService.updateStatus(leadId, updateDTO.getStatus(), updateDTO.getNotes())
+            .map(ResponseEntity::ok)
+            .defaultIfEmpty(ResponseEntity.notFound().build());
+    }
+
+    /**
+     * {@code PATCH /api/leads/:id/quality} : Mark a lead as Hot, Warm or Cold (null takes the mark off).
+     */
+    @PatchMapping("/{id}/quality")
+    public Mono<ResponseEntity<LeadDetailedDTO>> updateLeadQuality(@PathVariable String id, @RequestBody LeadQualityUpdateDTO update) {
+        Long leadId = com.salescrm.service.util.LeadIdCrypto.decrypt(id);
+        if (leadId == null) {
+            return Mono.just(ResponseEntity.notFound().build());
+        }
+        return leadDetailedService.updateQuality(leadId, update.quality())
             .map(ResponseEntity::ok)
             .defaultIfEmpty(ResponseEntity.notFound().build());
     }
