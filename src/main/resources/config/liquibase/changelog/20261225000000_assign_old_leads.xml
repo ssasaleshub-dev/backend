@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Which old leads got a responsible person from the changeset below: closing date alerts from before it are not sent, and it can be undone. -->
+    <changeSet id="20261225000000-1" author="salescrm">
+        <sql>
+            CREATE TABLE lead_auto_assigned (
+                lead_id BIGINT PRIMARY KEY,
+                assigned_to VARCHAR(50) NOT NULL,
+                assigned_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE lead_auto_assigned;</sql>
+        </rollback>
+    </changeSet>
+
+    <!--
+        Runs once: every lead without a responsible person gets one, by the same rule as LeadAutoAssignService.
+        The active staff member with the role of the lead's program (several take turns); no program or nobody
+        with that role: the one who handles the most programs. Leads that have a person are not touched.
+        A failure here is only logged, the server still starts.
+    -->
+    <changeSet id="20261225000000-2" author="salescrm" failOnError="false">
+        <sql splitStatements="true">
+            INSERT INTO lead_auto_assigned (lead_id, assigned_to)
+            WITH program (role) AS (
+                VALUES ('ROLE_WORK_VISA'), ('ROLE_STUDY_VISA'), ('ROLE_DOMESTIC_COLLEGE_ADMISSION'), ('ROLE_LLB'), ('ROLE_MBA'), ('ROLE_MPHARM'), ('ROLE_MPT')
+            ),
+            holder AS (
+                SELECT p.role, u.id, u.login,
+                       ROW_NUMBER() OVER (PARTITION BY p.role ORDER BY u.id) - 1 AS turn,
+                       COUNT(*) OVER (PARTITION BY p.role) AS people
+                FROM program p
+                JOIN jhi_user_authority ua ON ua.authority_name = p.role
+                JOIN jhi_user u ON u.id = ua.user_id
+                WHERE u.activated
+                  AND NOT EXISTS (
+                      SELECT 1 FROM jhi_user_authority x WHERE x.user_id = u.id AND x.authority_name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN')
+                  )
+            ),
+            main_person AS (
+                SELECT login FROM holder GROUP BY id, login HAVING COUNT(*) > 1 ORDER BY COUNT(*) DESC, id LIMIT 1
+            ),
+            open_lead AS (
+                SELECT x.lead_id, x.role, ROW_NUMBER() OVER (PARTITION BY x.role ORDER BY x.lead_id) - 1 AS place
+                FROM (
+                    SELECT l.id AS lead_id,
+                           CASE
+                               WHEN UPPER(lp.visa_type) LIKE '%LLB%' THEN 'ROLE_LLB'
+                               WHEN UPPER(lp.visa_type) LIKE '%MBA%' THEN 'ROLE_MBA'
+                               WHEN UPPER(lp.visa_type) LIKE '%MPHARM%' THEN 'ROLE_MPHARM'
+                               WHEN UPPER(lp.visa_type) LIKE '%MPT%' THEN 'ROLE_MPT'
+                               WHEN UPPER(lp.visa_type) LIKE '%WORK%' THEN 'ROLE_WORK_VISA'
+                               WHEN UPPER(lp.visa_type) LIKE '%STUDY%' OR UPPER(lp.visa_type) LIKE '%STUDENT%' THEN 'ROLE_STUDY_VISA'
+                               WHEN UPPER(lp.visa_type) LIKE '%DOMESTIC%' OR UPPER(lp.visa_type) LIKE '%COLLEGE%' OR UPPER(lp.visa_type) LIKE '%ADMISSION%'
+                                   THEN 'ROLE_DOMESTIC_COLLEGE_ADMISSION'
+                           END AS role
+                    FROM lead l
+                    LEFT JOIN lead_preference lp ON lp.lead_id = l.id
+                    WHERE LOWER(TRIM(COALESCE(lp.assigned_to, ''))) IN ('', 'unassigned', 'general pool')
+                ) x
+            )
+            SELECT o.lead_id, COALESCE(h.login, m.login)
+            FROM open_lead o
+            LEFT JOIN holder h ON h.role = o.role AND h.turn = MOD(o.place, h.people)
+            LEFT JOIN main_person m ON TRUE
+            WHERE COALESCE(h.login, m.login) IS NOT NULL;
+
+            UPDATE lead_preference lp SET assigned_to = a.assigned_to FROM lead_auto_assigned a WHERE a.lead_id = lp.lead_id;
+
+            INSERT INTO lead_preference (lead_id, assigned_to, visa_type, created_at)
+            SELECT a.lead_id, a.assigned_to, NULL, now()
+            FROM lead_auto_assigned a
+            WHERE NOT EXISTS (SELECT 1 FROM lead_preference lp WHERE lp.lead_id = a.lead_id);
+        </sql>
+        <rollback>
+            <sql>
+                UPDATE lead_preference lp SET assigned_to = NULL FROM lead_auto_assigned a WHERE a.lead_id = lp.lead_id AND a.assigned_to = lp.assigned_to;
+                DELETE FROM lead_auto_assigned;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

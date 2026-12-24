@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -237,14 +238,26 @@ public class ReminderNotificationScheduler {
                 String closingDateStr = lead.getClosingDate();
                 return closingDateStr != null && !closingDateStr.isBlank();
             })
-            .flatMap(this::evaluateLeadClosingMilestones)
+            .collectList()
+            // Read after the leads, so a lead that was just given to someone is always known here
+            .flatMapMany(leads -> leads.isEmpty() ? Flux.empty() : oldLeads().flatMapMany(old ->
+                Flux.fromIterable(leads).flatMap(lead -> evaluateLeadClosingMilestones(lead, old.get(lead.getId())))
+            ))
             .subscribe(
                 success -> {},
                 error -> LOG.error("Error evaluating closing milestones: {}", error.getMessage())
             );
     }
 
-    private Mono<Void> evaluateLeadClosingMilestones(LeadDetailedDTO lead) {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LeadAutoAssignService leadAutoAssignService;
+
+    private Mono<Map<Long, LeadAutoAssignService.OldLead>> oldLeads() {
+        return leadAutoAssignService == null ? Mono.just(Map.of()) : leadAutoAssignService.oldLeads();
+    }
+
+    /** @param old set when the one-time update gave this lead its person; milestones passed before that are not sent */
+    private Mono<Void> evaluateLeadClosingMilestones(LeadDetailedDTO lead, LeadAutoAssignService.OldLead old) {
         String closingDateStr = lead.getClosingDate();
         Instant end = parseDateSafe(closingDateStr);
         if (end == null) {
@@ -267,13 +280,16 @@ public class ReminderNotificationScheduler {
 
         double progress = ((double) elapsedMillis / (double) totalMillis) * 100.0;
         String assignedStaff = lead.getAssignedTo();
+        double before = old != null && old.assignedTo().equalsIgnoreCase(assignedStaff)
+            ? ((double) (old.assignedAt().toEpochMilli() - start.toEpochMilli()) / (double) totalMillis) * 100.0
+            : -1;
         String encryptedRefId = LeadIdCrypto.encrypt(lead.getId());
         String candidateName = lead.getCustomerName() != null ? lead.getCustomerName() : "Candidate #" + lead.getId();
         String formattedEnd = DATE_FORMATTER.format(end);
 
         Mono<Void> chain = Mono.empty();
 
-        if (progress >= 100.0) {
+        if (progress >= 100.0 && before < 100.0) {
             chain = chain.then(checkAndSendMilestone(
                 assignedStaff,
                 encryptedRefId,
@@ -283,7 +299,7 @@ public class ReminderNotificationScheduler {
                 "Target visa conversion closing date (" + formattedEnd + ") reached for candidate " + candidateName + ". Please finalize candidate pipeline status."
             ));
         }
-        if (progress >= 75.0) {
+        if (progress >= 75.0 && before < 75.0) {
             chain = chain.then(checkAndSendMilestone(
                 assignedStaff,
                 encryptedRefId,
@@ -293,7 +309,7 @@ public class ReminderNotificationScheduler {
                 "75% of conversion timeline passed for candidate " + candidateName + ". Target conversion deadline is " + formattedEnd + "."
             ));
         }
-        if (progress >= 50.0) {
+        if (progress >= 50.0 && before < 50.0) {
             chain = chain.then(checkAndSendMilestone(
                 assignedStaff,
                 encryptedRefId,
@@ -303,7 +319,7 @@ public class ReminderNotificationScheduler {
                 "Candidate " + candidateName + " has reached 50% (midway) of conversion timeline towards " + formattedEnd + "."
             ));
         }
-        if (progress >= 25.0) {
+        if (progress >= 25.0 && before < 25.0) {
             chain = chain.then(checkAndSendMilestone(
                 assignedStaff,
                 encryptedRefId,

@@ -56,7 +56,15 @@ class LeadAutoAssignServiceTest {
         assertThat(assign("WORK_VISA", null)).isEqualTo("ravi");
         assertThat(assign("LLB_ADMISSION", " ")).isEqualTo("asha");
         assertThat(assign("WORK_VISA", "asha")).isEqualTo("asha");
-        assertThat(assign("STUDY_VISA", null)).isNull();
+        // Nobody has the role, or no program: the one with the most programs
+        assertThat(assign("STUDY_VISA", null)).isEqualTo("asha");
+        assertThat(assign(null, null)).isEqualTo("asha");
+    }
+
+    @Test
+    void someoneWithOneProgramIsNotGivenOtherLeads() {
+        when(users.findAllWithAuthorities(any(Pageable.class))).thenReturn(Flux.just(user("ravi", true, AuthoritiesConstants.WORK_VISA)));
+        assertThat(assign("LLB_ADMISSION", null)).isNull();
         assertThat(assign(null, null)).isNull();
     }
 

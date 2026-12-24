@@ -24,7 +24,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Gives a new lead its responsible person: the active staff member whose role covers the lead's program.
- * When several people hold the role they take turns. A lead that already has a person is left alone,
+ * When several people hold the role they take turns. A lead with no program, or one that nobody has the role for,
+ * goes to the person who handles the most programs. A lead that already has a person is left alone,
  * and a problem here never stops the lead from being saved.
  */
 @Service
@@ -37,9 +38,26 @@ public class LeadAutoAssignService {
 
     private final UserRepository userRepository;
     private final DatabaseClient db;
+    private static final Set<String> PROGRAM_ROLES = Set.of(
+        AuthoritiesConstants.WORK_VISA,
+        AuthoritiesConstants.STUDY_VISA,
+        AuthoritiesConstants.DOMESTIC_COLLEGE_ADMISSION,
+        AuthoritiesConstants.LLB,
+        AuthoritiesConstants.MBA,
+        AuthoritiesConstants.MPHARM,
+        AuthoritiesConstants.MPT
+    );
     private volatile StaffList staffList;
+    private volatile Map<Long, OldLead> oldLeads = Map.of();
 
-    private record Staff(String login, Set<String> roles) {}
+    private record Staff(String login, Set<String> roles) {
+        long programs() {
+            return roles.stream().filter(PROGRAM_ROLES::contains).count();
+        }
+    }
+
+    /** An old lead that got its person from the one-time update, and when. */
+    public record OldLead(String assignedTo, Instant assignedAt) {}
 
     private record StaffList(Instant readAt, List<Staff> staff) {}
 
@@ -51,11 +69,11 @@ public class LeadAutoAssignService {
     /** The same preference, with a responsible person when one could be found. Never empty, never an error. */
     public Mono<LeadPreference> fill(LeadPreference pref) {
         String role = LeadAccessScope.roleFor(pref.getVisaType());
-        if (role == null || (pref.getAssignedTo() != null && !pref.getAssignedTo().isBlank())) {
+        if (pref.getAssignedTo() != null && !pref.getAssignedTo().isBlank()) {
             return Mono.just(pref);
         }
         return activeStaff()
-            .map(all -> all.stream().filter(s -> s.roles().contains(role)).map(Staff::login).toList())
+            .map(all -> peopleFor(role, all))
             .flatMap(this::nextOf)
             .doOnNext(pref::setAssignedTo)
             .thenReturn(pref)
@@ -63,6 +81,36 @@ public class LeadAutoAssignService {
                 LOG.warn("No responsible person was set for a new lead: {}", e.getMessage());
                 return Mono.just(pref);
             });
+    }
+
+    private static List<String> peopleFor(String role, List<Staff> all) {
+        List<String> people = all.stream().filter(s -> role != null && s.roles().contains(role)).map(Staff::login).toList();
+        if (!people.isEmpty()) {
+            return people;
+        }
+        // Someone with a single program is not given the leads of the others
+        return all
+            .stream()
+            .filter(s -> s.programs() > 1)
+            .sorted(Comparator.comparingLong(Staff::programs).reversed())
+            .limit(1)
+            .map(Staff::login)
+            .toList();
+    }
+
+    /** The old leads of the one-time update; they do not change after it, so they are read once. */
+    public Mono<Map<Long, OldLead>> oldLeads() {
+        if (!oldLeads.isEmpty()) {
+            return Mono.just(oldLeads);
+        }
+        return db
+            .sql("SELECT lead_id, assigned_to, assigned_at FROM lead_auto_assigned")
+            .map((row, meta) ->
+                Map.entry(row.get("lead_id", Long.class), new OldLead(row.get("assigned_to", String.class), row.get("assigned_at", Instant.class)))
+            )
+            .all()
+            .collectMap(Map.Entry::getKey, Map.Entry::getValue)
+            .doOnNext(found -> oldLeads = found);
     }
 
     private Mono<List<Staff>> activeStaff() {
