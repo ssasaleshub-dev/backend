@@ -271,7 +271,7 @@ public class LeadBackupService {
     private Mono<Map<Long, String>> followUps() {
         return db
             .sql(
-                "SELECT lead_id, string_agg(CONCAT_WS(' - ', step || '. ' || COALESCE(to_char(follow_up_date, 'DD Mon YYYY'), 'No date'), feedback), " +
+                "SELECT lead_id, string_agg(CONCAT_WS(' - ', step || '. ' || COALESCE(to_char(follow_up_date + COALESCE(follow_up_time, TIME '10:00'), 'DD Mon YYYY HH12:MI AM'), 'No date'), feedback), " +
                 "E'\\n' ORDER BY step) AS lines FROM lead_follow_up GROUP BY lead_id"
             )
             .map(row -> Map.entry(row.get("lead_id", Long.class), row.get("lines", String.class)))

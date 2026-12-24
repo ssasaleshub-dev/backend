@@ -45,7 +45,8 @@ public class LeadFollowUpResource {
         return leadId(id).flatMap(lead ->
             access
                 .checkLeadAccess(lead)
-                .then(Mono.defer(() -> followUps.save(lead, changes)))
+                .then(Mono.defer(access::currentScope))
+                .flatMap(scope -> followUps.save(lead, changes, scope.getLogin()))
                 .then(Mono.defer(() -> followUps.findByLead(lead).collectList()))
         );
     }

@@ -152,7 +152,7 @@ final class LeadBackupWorkbook {
             new Column("Lead status", 23, l -> l.getStatus() == null ? STATUS.get(LeadStatus.CREATED) : STATUS.get(l.getStatus())),
             new Column("Call status", 20, l -> callStatus(l.getNotes())),
             new Column("Lead quality", 14, l -> l.getLeadQuality() == null ? "" : l.getLeadQuality().getLabel()),
-            new Column("Lead owner", 20, l -> owner(l.getAssignedTo(), staffNames)),
+            new Column("Responsible person", 20, l -> owner(l.getAssignedTo(), staffNames)),
             new Column("Source", 16, l -> l.getPlatform() == null ? "" : SOURCE.get(l.getPlatform())),
             new Column("Campaign", 34, LeadDetailedDTO::getCampaignName),
             new Column("Ad set", 26, LeadDetailedDTO::getAdSetName),

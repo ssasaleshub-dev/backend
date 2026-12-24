@@ -60,7 +60,7 @@ class LeadBackupWorkbookTest {
             assertThat(cell(all, 1, "Lead status")).isEqualTo("Documents Received");
             assertThat(cell(all, 1, "Call status")).isEqualTo("RNR");
             assertThat(cell(all, 1, "Lead quality")).isEqualTo("Hot");
-            assertThat(cell(all, 1, "Lead owner")).isEqualTo("Ravi K");
+            assertThat(cell(all, 1, "Responsible person")).isEqualTo("Ravi K");
             assertThat(cell(all, 1, "Follow-ups")).isEqualTo("1. 24 Dec 2026 - Call after 5");
             assertThat(cell(all, 1, "Notes")).isEqualTo("[2026-12-23 10:00 · ravi1] [Call Outcome: Not answered] no reply\nWants May intake");
             assertThat(cell(all, 1, "Form answers")).isEqualTo("Your degree?: completed ug");
@@ -75,9 +75,9 @@ class LeadBackupWorkbookTest {
         longNote.setNotes("x".repeat(50_000));
         byte[] file = LeadBackupWorkbook.create(List.of(new LeadDetailedDTO(), longNote), List.of(longNote), LocalDate.of(2026, 1, 1), Map.of(), Map.of());
         try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(file))) {
-            assertThat(cell(book.getSheet("All leads"), 1, "Lead owner")).isEqualTo("Unassigned");
+            assertThat(cell(book.getSheet("All leads"), 1, "Responsible person")).isEqualTo("Unassigned");
             assertThat(cell(book.getSheet("All leads"), 2, "Notes")).hasSize(32_001);
-            assertThat(cell(book.getSheet("All leads"), 2, "Lead owner")).isEqualTo("Ravi1");
+            assertThat(cell(book.getSheet("All leads"), 2, "Responsible person")).isEqualTo("Ravi1");
         }
     }
 }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The time of a follow-up, and the reminder (crm_events_reminders) that was made for it. -->
+    <changeSet id="20261224030000-1" author="salescrm">
+        <sql>
+            ALTER TABLE lead_follow_up ADD COLUMN follow_up_time TIME;
+            ALTER TABLE lead_follow_up ADD COLUMN reminder_id UUID;
+        </sql>
+        <rollback>
+            <sql>
+                ALTER TABLE lead_follow_up DROP COLUMN reminder_id;
+                ALTER TABLE lead_follow_up DROP COLUMN follow_up_time;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.salescrm.security.LeadAccessScope;
 import com.salescrm.service.LeadAccessService;
 import com.salescrm.service.LeadFollowUpService;
 import com.salescrm.service.dto.LeadFollowUpDTO;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,9 +27,10 @@ class LeadFollowUpResourceTest {
 
     @Test
     void savesAndAnswersWithAllFollowUps() {
-        var change = List.of(new LeadFollowUpDTO(2, LocalDate.of(2026, 12, 26), "Asked to call back"));
+        var change = List.of(new LeadFollowUpDTO(2, LocalDate.of(2026, 12, 26), LocalTime.of(10, 0), "Asked to call back", false));
         when(access.checkLeadAccess(958L)).thenReturn(Mono.empty());
-        when(service.save(958L, change)).thenReturn(Mono.empty());
+        when(access.currentScope()).thenReturn(Mono.just(new LeadAccessScope("ravi1", Set.of())));
+        when(service.save(958L, change, "ravi1")).thenReturn(Mono.empty());
         when(service.findByLead(958L)).thenReturn(Flux.fromIterable(change));
         assertThat(resource.save("958", change).block()).isEqualTo(change);
     }
@@ -41,9 +46,9 @@ class LeadFollowUpResourceTest {
     @Test
     void refusesWrongNumbersAndTooLongFeedback() {
         for (var bad : List.of(
-            new LeadFollowUpDTO(0, null, "x"),
-            new LeadFollowUpDTO(7, null, "x"),
-            new LeadFollowUpDTO(1, null, "x".repeat(LeadFollowUpService.MAX_FEEDBACK + 1))
+            new LeadFollowUpDTO(0, null, null, "x", false),
+            new LeadFollowUpDTO(7, null, null, "x", false),
+            new LeadFollowUpDTO(1, null, null, "x".repeat(LeadFollowUpService.MAX_FEEDBACK + 1), false)
         )) assertThatThrownBy(() -> resource.save("958", List.of(bad)).block()).isInstanceOf(ResponseStatusException.class);
         verifyNoInteractions(service, access);
     }

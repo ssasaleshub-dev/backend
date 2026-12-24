@@ -1,8 +1,17 @@
 package com.salescrm.service;
 
 import com.salescrm.service.dto.LeadFollowUpDTO;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +20,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Follow-ups 1 to 6 of a lead. Everyone who can open the lead sees and changes the same ones.
+ * One with a date in the future and feedback has a reminder, which is moved or removed together with it.
  */
 @Service
 public class LeadFollowUpService {
@@ -18,52 +28,156 @@ public class LeadFollowUpService {
     public static final int STEPS = 6;
     public static final int MAX_FEEDBACK = 4000;
 
-    private final DatabaseClient db;
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final LocalTime DEFAULT_TIME = LocalTime.of(10, 0);
 
+    private final DatabaseClient db;
+    private final Clock clock;
+
+    @Autowired
     public LeadFollowUpService(DatabaseClient db) {
-        this.db = db;
+        this(db, Clock.systemUTC());
     }
+
+    LeadFollowUpService(DatabaseClient db, Clock clock) {
+        this.db = db;
+        this.clock = clock;
+    }
+
+    /** What is stored now. {@code reminderId} stays when somebody deleted that reminder; {@code reminderExists} is then false. */
+    private record Stored(LocalDate date, LocalTime time, UUID reminderId, boolean reminderExists) {}
 
     /** The filled-in follow-ups, in order. */
     public Flux<LeadFollowUpDTO> findByLead(Long leadId) {
         return db
-            .sql("SELECT step, follow_up_date, feedback FROM lead_follow_up WHERE lead_id = :lead ORDER BY step")
+            .sql(
+                "SELECT f.step, f.follow_up_date, f.follow_up_time, f.feedback, " +
+                "COALESCE(NOT e.is_completed AND NOT e.notification_sent, FALSE) AS reminder " +
+                "FROM lead_follow_up f LEFT JOIN crm_events_reminders e ON e.id = f.reminder_id WHERE f.lead_id = :lead ORDER BY f.step"
+            )
             .bind("lead", leadId)
             .map(row ->
                 new LeadFollowUpDTO(
                     row.get("step", Integer.class),
                     row.get("follow_up_date", LocalDate.class),
-                    row.get("feedback", String.class)
+                    row.get("follow_up_time", LocalTime.class),
+                    row.get("feedback", String.class),
+                    Boolean.TRUE.equals(row.get("reminder", Boolean.class))
                 )
             )
             .all();
     }
 
-    /** Saves only the follow-ups in the list, all or none; the others stay as they are. */
+    /**
+     * Saves only the follow-ups in the list, all or none; the others stay as they are.
+     *
+     * @param login who saves; gets the reminder when the lead has no responsible person
+     */
     @Transactional
-    public Mono<Void> save(Long leadId, List<LeadFollowUpDTO> changes) {
-        return Flux.fromIterable(changes).concatMap(c -> saveOne(leadId, c)).then();
+    public Mono<Void> save(Long leadId, List<LeadFollowUpDTO> changes, String login) {
+        return Flux.fromIterable(changes).concatMap(c -> saveOne(leadId, c, login)).then();
     }
 
-    private Mono<Long> saveOne(Long leadId, LeadFollowUpDTO change) {
+    private Mono<Void> saveOne(Long leadId, LeadFollowUpDTO change, String login) {
         String feedback = change.feedback() == null || change.feedback().isBlank() ? null : change.feedback().trim();
-        if (change.date() == null && feedback == null) {
+        LocalDate date = change.date();
+        LocalTime time = date == null ? null : change.time() == null ? DEFAULT_TIME : change.time().truncatedTo(ChronoUnit.MINUTES);
+        return db
+            .sql(
+                "SELECT f.follow_up_date, f.follow_up_time, f.reminder_id, e.id IS NOT NULL AS reminder_exists " +
+                "FROM lead_follow_up f LEFT JOIN crm_events_reminders e ON e.id = f.reminder_id WHERE f.lead_id = :lead AND f.step = :step"
+            )
+            .bind("lead", leadId)
+            .bind("step", change.step())
+            .map(row ->
+                new Stored(
+                    row.get("follow_up_date", LocalDate.class),
+                    row.get("follow_up_time", LocalTime.class),
+                    row.get("reminder_id", UUID.class),
+                    Boolean.TRUE.equals(row.get("reminder_exists", Boolean.class))
+                )
+            )
+            .one()
+            .defaultIfEmpty(new Stored(null, null, null, false))
+            .flatMap(old ->
+                saveReminder(leadId, change.step(), date, time, feedback, old, login)
+                    .map(Optional::of)
+                    .defaultIfEmpty(Optional.empty())
+                    .flatMap(reminder -> store(leadId, change.step(), date, time, feedback, reminder.orElse(null)))
+            );
+    }
+
+    private Mono<Void> store(Long leadId, int step, LocalDate date, LocalTime time, String feedback, UUID reminderId) {
+        if (date == null && feedback == null) {
             return db
                 .sql("DELETE FROM lead_follow_up WHERE lead_id = :lead AND step = :step")
                 .bind("lead", leadId)
-                .bind("step", change.step())
-                .fetch()
-                .rowsUpdated();
+                .bind("step", step)
+                .then();
         }
         DatabaseClient.GenericExecuteSpec sql = db
             .sql(
-                "INSERT INTO lead_follow_up (lead_id, step, follow_up_date, feedback) VALUES (:lead, :step, :date, :feedback) " +
-                "ON CONFLICT (lead_id, step) DO UPDATE SET follow_up_date = EXCLUDED.follow_up_date, feedback = EXCLUDED.feedback"
+                "INSERT INTO lead_follow_up (lead_id, step, follow_up_date, follow_up_time, feedback, reminder_id) " +
+                "VALUES (:lead, :step, :date, :time, :feedback, :reminder) " +
+                "ON CONFLICT (lead_id, step) DO UPDATE SET follow_up_date = EXCLUDED.follow_up_date, " +
+                "follow_up_time = EXCLUDED.follow_up_time, feedback = EXCLUDED.feedback, reminder_id = EXCLUDED.reminder_id"
             )
             .bind("lead", leadId)
-            .bind("step", change.step());
-        sql = change.date() == null ? sql.bindNull("date", LocalDate.class) : sql.bind("date", change.date());
+            .bind("step", step);
+        sql = date == null ? sql.bindNull("date", LocalDate.class) : sql.bind("date", date);
+        sql = time == null ? sql.bindNull("time", LocalTime.class) : sql.bind("time", time);
         sql = feedback == null ? sql.bindNull("feedback", String.class) : sql.bind("feedback", feedback);
-        return sql.fetch().rowsUpdated();
+        sql = reminderId == null ? sql.bindNull("reminder", UUID.class) : sql.bind("reminder", reminderId);
+        return sql.then();
+    }
+
+    /** Makes, moves or removes the reminder; gives the id to keep with the follow-up, or nothing. */
+    private Mono<UUID> saveReminder(Long leadId, int step, LocalDate date, LocalTime time, String feedback, Stored old, String login) {
+        boolean moved = !Objects.equals(date, old.date()) || !Objects.equals(time, old.time());
+        boolean wanted = date != null && feedback != null && date.atTime(time).isAfter(LocalDateTime.now(clock.withZone(IST)));
+        Mono<UUID> keep = Mono.justOrEmpty(old.reminderId());
+
+        if (!wanted) {
+            // Feedback written after the reminder rang: nothing to do
+            boolean stillValid = !moved && date != null && feedback != null;
+            if (stillValid || !old.reminderExists()) return stillValid ? keep : Mono.empty();
+            return db
+                .sql("DELETE FROM crm_events_reminders WHERE id = :id AND is_completed = FALSE AND notification_sent = FALSE")
+                .bind("id", old.reminderId())
+                .then()
+                .then(Mono.empty());
+        }
+        if (!moved && old.reminderExists()) {
+            return db
+                .sql("UPDATE crm_events_reminders SET description = :text, updated_at = now() WHERE id = :id")
+                .bind("text", feedback)
+                .bind("id", old.reminderId())
+                .then()
+                .then(keep);
+        }
+        // Somebody deleted the reminder on purpose; it comes back only with a new date or time
+        if (!moved && old.reminderId() != null) return keep;
+
+        UUID id = old.reminderExists() ? old.reminderId() : UUID.randomUUID();
+        return db
+            .sql(
+                "INSERT INTO crm_events_reminders (id, user_id, title, description, event_date, event_time, event_type, priority, " +
+                "candidate_id, candidate_name, is_completed, notification_sent, remind_before_minutes, created_at, updated_at) " +
+                "SELECT :id, CASE WHEN LOWER(COALESCE(TRIM(p.assigned_to), '')) IN ('', 'unassigned', 'general pool') THEN :login ELSE p.assigned_to END, " +
+                "LEFT(:title || ' with ' || COALESCE(NULLIF(TRIM(c.full_name), ''), 'Candidate'), 255), :text, :date, :time, 'FOLLOWUP', 'MEDIUM', " +
+                "l.id, LEFT(c.full_name, 255), FALSE, FALSE, 0, now(), now() " +
+                "FROM lead l LEFT JOIN customer c ON c.id = l.customer_id LEFT JOIN lead_preference p ON p.lead_id = l.id WHERE l.id = :lead LIMIT 1 " +
+                "ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, title = EXCLUDED.title, description = EXCLUDED.description, " +
+                "event_date = EXCLUDED.event_date, event_time = EXCLUDED.event_time, is_completed = FALSE, notification_sent = FALSE, updated_at = now()"
+            )
+            .bind("id", id)
+            .bind("login", login)
+            .bind("title", "Follow-up " + step)
+            .bind("text", feedback)
+            .bind("date", date)
+            .bind("time", time)
+            .bind("lead", leadId)
+            .then()
+            .thenReturn(id);
     }
 }
