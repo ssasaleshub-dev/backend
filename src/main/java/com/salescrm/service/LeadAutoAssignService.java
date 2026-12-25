@@ -8,6 +8,7 @@ import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.security.LeadAccessScope;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -20,11 +21,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * Gives a new lead its responsible person: the active staff member whose role covers the lead's program.
- * When several people hold the role they take turns. A lead with no program, or one that nobody has the role for,
+ * Gives a new lead its responsible person: the one named for the lead's program in program_person.
+ * Without one there (or no longer active): the active staff member whose role covers the program. When several
+ * people hold the role they take turns. A lead with no program, or one that nobody has the role for,
  * goes to the person who handles the most programs. A lead that already has a person is left alone,
  * and a problem here never stops the lead from being saved.
  */
@@ -48,7 +51,6 @@ public class LeadAutoAssignService {
         AuthoritiesConstants.MPT
     );
     private volatile StaffList staffList;
-    private volatile Map<Long, OldLead> oldLeads = Map.of();
 
     private record Staff(String login, Set<String> roles) {
         long programs() {
@@ -59,7 +61,7 @@ public class LeadAutoAssignService {
     /** An old lead that got its person from the one-time update, and when. */
     public record OldLead(String assignedTo, Instant assignedAt) {}
 
-    private record StaffList(Instant readAt, List<Staff> staff) {}
+    private record StaffList(Instant readAt, List<Staff> staff, Map<String, String> programPeople) {}
 
     public LeadAutoAssignService(UserRepository userRepository, DatabaseClient db) {
         this.userRepository = userRepository;
@@ -73,7 +75,7 @@ public class LeadAutoAssignService {
             return Mono.just(pref);
         }
         return activeStaff()
-            .map(all -> peopleFor(role, all))
+            .map(list -> peopleFor(role, list))
             .flatMap(this::nextOf)
             .doOnNext(pref::setAssignedTo)
             .thenReturn(pref)
@@ -83,7 +85,76 @@ public class LeadAutoAssignService {
             });
     }
 
-    private static List<String> peopleFor(String role, List<Staff> all) {
+    /**
+     * The leads of someone who left go to the person of each lead's program.
+     *
+     * @param deleted true: the account is gone, all leads move; false: the person is now an admin, leads given to them by hand or added by them (external_id lead_...) stay
+     * @return how many leads moved; a problem here is only logged
+     */
+    public Mono<Long> handOver(String login, boolean deleted) {
+        staffList = null;
+        String byHand = deleted
+            ? ""
+            : " AND NOT EXISTS (SELECT 1 FROM lead_activity h WHERE h.lead_id = lead_preference.lead_id" +
+            " AND (h.action_type = 'ASSIGNMENT' OR h.field_name = 'assignedTo'))" +
+            " AND NOT EXISTS (SELECT 1 FROM lead l WHERE l.id = lead_preference.lead_id AND LEFT(COALESCE(l.external_id, ''), 5) = 'lead_')";
+        return activeStaff()
+            .flatMap(list ->
+                db
+                    .sql(
+                        "SELECT lead_id, COALESCE(visa_type, '') AS visa_type FROM lead_preference" +
+                        " WHERE lead_id IS NOT NULL AND LOWER(assigned_to) = :login" +
+                        byHand
+                    )
+                    .bind("login", login.toLowerCase(Locale.ROOT))
+                    .map((row, meta) -> Map.entry(row.get("lead_id", Long.class), row.get("visa_type", String.class)))
+                    .all()
+                    .collectList()
+                    .flatMap(leads -> {
+                        Map<String, List<Long>> byPerson = new HashMap<>();
+                        leads.forEach(lead ->
+                            peopleFor(LeadAccessScope.roleFor(lead.getValue()), list)
+                                .stream()
+                                .findFirst()
+                                .filter(person -> !person.equalsIgnoreCase(login))
+                                .ifPresent(person -> byPerson.computeIfAbsent(person, k -> new ArrayList<>()).add(lead.getKey()))
+                        );
+                        return Flux.fromIterable(byPerson.entrySet())
+                            .concatMap(e -> Flux.fromIterable(e.getValue()).buffer(500).concatMap(ids -> move(ids, e.getKey())))
+                            .reduce(0L, Long::sum);
+                    })
+            )
+            .doOnNext(moved -> LOG.info("{} leads of {} went to the person of their program", moved, login))
+            .onErrorResume(e -> {
+                LOG.warn("Leads of {} could not be handed over: {}", login, e.getMessage());
+                return Mono.just(0L);
+            });
+    }
+
+    /** Both in one statement: the lead is noted too, so the new person gets no closing date alerts from before today. */
+    private Mono<Long> move(List<Long> leadIds, String person) {
+        return db
+            .sql(
+                "WITH noted AS (" +
+                "INSERT INTO lead_auto_assigned (lead_id, assigned_to)" +
+                " SELECT lead_id, CAST(:person AS VARCHAR) FROM lead_preference WHERE lead_id IN (:ids)" +
+                " ON CONFLICT (lead_id) DO UPDATE SET assigned_to = EXCLUDED.assigned_to, assigned_at = now()" +
+                " RETURNING lead_id)" +
+                " UPDATE lead_preference SET assigned_to = CAST(:person AS VARCHAR) FROM noted WHERE lead_preference.lead_id = noted.lead_id"
+            )
+            .bind("person", person)
+            .bind("ids", leadIds)
+            .fetch()
+            .rowsUpdated();
+    }
+
+    private static List<String> peopleFor(String role, StaffList list) {
+        List<Staff> all = list.staff();
+        String named = list.programPeople().get(role == null ? "OTHER" : role);
+        List<String> main = all.stream().map(Staff::login).filter(l -> l.equalsIgnoreCase(named)).toList();
+        if (!main.isEmpty()) {
+            return main;
+        }
         List<String> people = all.stream().filter(s -> role != null && s.roles().contains(role)).map(Staff::login).toList();
         if (!people.isEmpty()) {
             return people;
@@ -98,25 +169,30 @@ public class LeadAutoAssignService {
             .toList();
     }
 
-    /** The old leads of the one-time update; they do not change after it, so they are read once. */
+    /** The program (its role, or OTHER) and the login of its responsible person. */
+    Mono<Map<String, String>> programPeople() {
+        return db
+            .sql("SELECT program, login FROM program_person")
+            .map((row, meta) -> Map.entry(row.get("program", String.class), row.get("login", String.class)))
+            .all()
+            .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    /** The leads that got their person from the one-time update or a hand over. */
     public Mono<Map<Long, OldLead>> oldLeads() {
-        if (!oldLeads.isEmpty()) {
-            return Mono.just(oldLeads);
-        }
         return db
             .sql("SELECT lead_id, assigned_to, assigned_at FROM lead_auto_assigned")
             .map((row, meta) ->
                 Map.entry(row.get("lead_id", Long.class), new OldLead(row.get("assigned_to", String.class), row.get("assigned_at", Instant.class)))
             )
             .all()
-            .collectMap(Map.Entry::getKey, Map.Entry::getValue)
-            .doOnNext(found -> oldLeads = found);
+            .collectMap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
-    private Mono<List<Staff>> activeStaff() {
+    private Mono<StaffList> activeStaff() {
         StaffList kept = staffList;
         if (kept != null && kept.readAt().plus(KEEP_STAFF).isAfter(Instant.now())) {
-            return Mono.just(kept.staff());
+            return Mono.just(kept);
         }
         return userRepository
             .findAllWithAuthorities(PageRequest.of(0, MAX_USERS))
@@ -124,7 +200,8 @@ public class LeadAutoAssignService {
             .map(u -> new Staff(u.getLogin(), u.getAuthorities().stream().map(Authority::getName).collect(Collectors.toSet())))
             .filter(s -> !s.roles().contains(AuthoritiesConstants.ADMIN) && !s.roles().contains(AuthoritiesConstants.SUPER_ADMIN))
             .collectList()
-            .doOnNext(list -> staffList = new StaffList(Instant.now(), list));
+            .zipWith(programPeople(), (staff, people) -> new StaffList(Instant.now(), staff, people))
+            .doOnNext(list -> staffList = list);
     }
 
     /** The one who has waited longest for a lead; someone new goes first. */

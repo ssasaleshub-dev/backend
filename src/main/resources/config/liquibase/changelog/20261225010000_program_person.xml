@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The one responsible person of each program for new leads. program = the role of the program, or OTHER for a lead with no program. -->
+    <changeSet id="20261225010000-1" author="salescrm">
+        <sql>
+            CREATE TABLE program_person (
+                program VARCHAR(50) PRIMARY KEY,
+                login VARCHAR(50) NOT NULL
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE program_person;</sql>
+        </rollback>
+    </changeSet>
+
+    <!--
+        Work Visa: Ranjani, everything else: Parvathi, as the client asked. Other staff may hold the same roles, so
+        20261225000000 shared the leads between them: those leads go to the right person here, and so do the leads of
+        people whose account was deleted. A lead whose person was changed by hand, or that a staff member
+        added by hand (external_id lead_...), is not touched. A failure here is only logged, the server still starts.
+    -->
+    <changeSet id="20261225010000-2" author="salescrm" failOnError="false">
+        <sql splitStatements="true">
+            INSERT INTO program_person (program, login)
+            SELECT p.program, w.login
+            FROM (VALUES
+                ('ROLE_WORK_VISA', 'ranjani', 'ROLE_WORK_VISA'),
+                ('ROLE_STUDY_VISA', 'parvathi', 'ROLE_LLB'),
+                ('ROLE_DOMESTIC_COLLEGE_ADMISSION', 'parvathi', 'ROLE_LLB'),
+                ('ROLE_LLB', 'parvathi', 'ROLE_LLB'),
+                ('ROLE_MBA', 'parvathi', 'ROLE_LLB'),
+                ('ROLE_MPHARM', 'parvathi', 'ROLE_LLB'),
+                ('ROLE_MPT', 'parvathi', 'ROLE_LLB'),
+                ('OTHER', 'parvathi', 'ROLE_LLB')
+            ) AS p (program, person, must_have)
+            CROSS JOIN LATERAL (
+                SELECT u.login
+                FROM jhi_user u
+                WHERE u.activated
+                  AND (LOWER(TRIM(u.first_name)) LIKE p.person || '%' OR LOWER(u.login) LIKE p.person || '%')
+                  AND EXISTS (SELECT 1 FROM jhi_user_authority a WHERE a.user_id = u.id AND a.authority_name = p.must_have)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM jhi_user_authority a WHERE a.user_id = u.id AND a.authority_name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN')
+                  )
+                ORDER BY u.id
+                LIMIT 1
+            ) w;
+
+            CREATE TEMPORARY TABLE lead_target AS
+            SELECT x.lead_id, x.assigned_to, pp.login,
+                   TRIM(COALESCE(x.assigned_to, '')) &lt;&gt; ''
+                       AND NOT EXISTS (SELECT 1 FROM jhi_user u WHERE LOWER(u.login) = LOWER(TRIM(x.assigned_to))) AS gone
+            FROM (
+                SELECT lp.lead_id, lp.assigned_to,
+                       CASE
+                           WHEN UPPER(lp.visa_type) LIKE '%LLB%' THEN 'ROLE_LLB'
+                           WHEN UPPER(lp.visa_type) LIKE '%MBA%' THEN 'ROLE_MBA'
+                           WHEN UPPER(lp.visa_type) LIKE '%MPHARM%' THEN 'ROLE_MPHARM'
+                           WHEN UPPER(lp.visa_type) LIKE '%MPT%' THEN 'ROLE_MPT'
+                           WHEN UPPER(lp.visa_type) LIKE '%WORK%' THEN 'ROLE_WORK_VISA'
+                           WHEN UPPER(lp.visa_type) LIKE '%STUDY%' OR UPPER(lp.visa_type) LIKE '%STUDENT%' THEN 'ROLE_STUDY_VISA'
+                           WHEN UPPER(lp.visa_type) LIKE '%DOMESTIC%' OR UPPER(lp.visa_type) LIKE '%COLLEGE%' OR UPPER(lp.visa_type) LIKE '%ADMISSION%'
+                               THEN 'ROLE_DOMESTIC_COLLEGE_ADMISSION'
+                           ELSE 'OTHER'
+                       END AS program
+                FROM lead_preference lp
+            ) x
+            JOIN program_person pp ON pp.program = x.program;
+
+            INSERT INTO lead_auto_assigned (lead_id, assigned_to)
+            SELECT t.lead_id, t.assigned_to
+            FROM lead_target t
+            JOIN lead l ON l.id = t.lead_id
+            WHERE (
+                  t.gone
+                  OR (
+                      l.created_at >= TIMESTAMP '2026-12-24 18:30:00'
+                      AND LEFT(COALESCE(l.external_id, ''), 5) &lt;&gt; 'lead_'
+                      AND t.assigned_to IN (SELECT s.assigned_to FROM lead_auto_assigned s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM lead_activity h WHERE h.lead_id = l.id AND (h.action_type = 'ASSIGNMENT' OR h.field_name = 'assignedTo')
+                      )
+                  )
+              )
+              AND NOT EXISTS (SELECT 1 FROM lead_auto_assigned a WHERE a.lead_id = l.id);
+
+            UPDATE lead_preference lp
+            SET assigned_to = t.login
+            FROM lead_target t, lead_auto_assigned a
+            WHERE t.lead_id = lp.lead_id AND a.lead_id = lp.lead_id AND (lp.assigned_to = a.assigned_to OR t.gone) AND lp.assigned_to IS DISTINCT FROM t.login;
+
+            UPDATE lead_auto_assigned a
+            SET assigned_to = t.login, assigned_at = now()
+            FROM lead_target t
+            WHERE t.lead_id = a.lead_id AND (t.assigned_to = a.assigned_to OR t.gone) AND a.assigned_to IS DISTINCT FROM t.login;
+
+            DROP TABLE lead_target;
+        </sql>
+        <rollback>
+            <sql>DELETE FROM program_person;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

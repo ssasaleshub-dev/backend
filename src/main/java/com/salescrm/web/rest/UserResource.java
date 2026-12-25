@@ -193,7 +193,14 @@ public class UserResource {
                             authorities.add(AuthoritiesConstants.SUPER_ADMIN);
                             userDTO.setAuthorities(authorities);
                         }
-                        return requireSuperAdminIf(needed).then(Mono.defer(() -> userService.updateUser(userDTO)));
+                        boolean wasAdmin = new AdminUserDTO(current).getAuthorities().contains(AuthoritiesConstants.ADMIN);
+                        return requireSuperAdminIf(needed)
+                            .then(Mono.defer(() -> userService.updateUser(userDTO)))
+                            .flatMap(saved ->
+                                !wasAdmin && userDTO.getAuthorities().contains(AuthoritiesConstants.ADMIN)
+                                    ? handOverLeads(saved.getLogin(), false).thenReturn(saved)
+                                    : Mono.just(saved)
+                            );
                     });
             })
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
@@ -208,6 +215,14 @@ public class UserResource {
                     )
                     .body(user)
             );
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.LeadAutoAssignService leadAutoAssignService;
+
+    /** Runs after the user is saved or deleted, so a problem with the leads never undoes that. */
+    private Mono<Long> handOverLeads(String login, boolean deleted) {
+        return leadAutoAssignService == null ? Mono.just(0L) : leadAutoAssignService.handOver(login, deleted);
     }
 
     /**
@@ -288,6 +303,7 @@ public class UserResource {
             .getUserWithAuthoritiesByLogin(login)
             .flatMap(target -> requireSuperAdminIf(isSuperAdmin(new AdminUserDTO(target).getAuthorities())))
             .then(Mono.defer(() -> userService.deleteUser(login)))
+            .then(Mono.defer(() -> handOverLeads(login, true)))
             .then(
                 Mono.just(
                     ResponseEntity.noContent()

@@ -11,14 +11,17 @@ import com.salescrm.domain.User;
 import com.salescrm.repository.UserRepository;
 import com.salescrm.security.AuthoritiesConstants;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 class LeadAutoAssignServiceTest {
 
     private final UserRepository users = mock(UserRepository.class);
+    private Map<String, String> programPeople = Map.of();
 
     private static User user(String login, boolean active, String... roles) {
         User u = new User();
@@ -40,7 +43,13 @@ class LeadAutoAssignServiceTest {
         LeadPreference pref = new LeadPreference();
         pref.setVisaType(visaType);
         pref.setAssignedTo(already);
-        return new LeadAutoAssignService(users, null).fill(pref).block().getAssignedTo();
+        LeadAutoAssignService service = new LeadAutoAssignService(users, null) {
+            @Override
+            Mono<Map<String, String>> programPeople() {
+                return Mono.just(programPeople);
+            }
+        };
+        return service.fill(pref).block().getAssignedTo();
     }
 
     @Test
@@ -66,6 +75,23 @@ class LeadAutoAssignServiceTest {
         when(users.findAllWithAuthorities(any(Pageable.class))).thenReturn(Flux.just(user("ravi", true, AuthoritiesConstants.WORK_VISA)));
         assertThat(assign("LLB_ADMISSION", null)).isNull();
         assertThat(assign(null, null)).isNull();
+    }
+
+    @Test
+    void theNamedPersonGetsAllLeadsOfTheProgramEvenWhenOthersHaveTheRole() {
+        programPeople = Map.of(AuthoritiesConstants.WORK_VISA, "ravi", AuthoritiesConstants.LLB, "left", "OTHER", "asha");
+        when(users.findAllWithAuthorities(any(Pageable.class))).thenReturn(
+            Flux.just(
+                user("other", true, AuthoritiesConstants.WORK_VISA, AuthoritiesConstants.LLB, AuthoritiesConstants.MBA, AuthoritiesConstants.MPT),
+                user("ravi", true, AuthoritiesConstants.WORK_VISA),
+                user("asha", true, AuthoritiesConstants.STUDY_VISA),
+                user("left", false, AuthoritiesConstants.LLB)
+            )
+        );
+        assertThat(assign("WORK_VISA", null)).isEqualTo("ravi");
+        assertThat(assign(null, null)).isEqualTo("asha");
+        // The named person is no longer active: by role
+        assertThat(assign("LLB_ADMISSION", null)).isEqualTo("other");
     }
 
     @Test
