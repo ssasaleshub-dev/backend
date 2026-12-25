@@ -68,4 +68,5 @@
     <include file="config/liquibase/changelog/20261225010000_program_person.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261226000000_support_staff.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261227000000_lead_source.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261228000000_lead_personal.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

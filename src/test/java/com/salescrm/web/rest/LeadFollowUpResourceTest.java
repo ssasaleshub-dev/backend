@@ -9,9 +9,11 @@ import com.salescrm.security.LeadAccessScope;
 import com.salescrm.service.LeadAccessService;
 import com.salescrm.service.LeadFollowUpService;
 import com.salescrm.service.dto.LeadFollowUpDTO;
+import com.salescrm.service.util.LeadIdCrypto;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
@@ -41,6 +43,18 @@ class LeadFollowUpResourceTest {
         assertThatThrownBy(() -> resource.get("958").block()).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> resource.save("958", List.of()).block()).isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void onlyAdminsGetTheFollowUpsOfAllLeadsAndNeverTheDatabaseId() {
+        var list = List.of(new LeadFollowUpDTO(1, null, null, "Will join in May", false));
+        when(service.findAll()).thenReturn(Mono.just(Map.of(958L, list)));
+        when(access.requireAdmin()).thenReturn(Mono.error(new AccessDeniedException("no")));
+        assertThatThrownBy(() -> resource.getAll().block()).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(service);
+
+        when(access.requireAdmin()).thenReturn(Mono.empty());
+        assertThat(resource.getAll().block()).isEqualTo(Map.of(LeadIdCrypto.encrypt(958L), list)).doesNotContainKey("958");
     }
 
     @Test

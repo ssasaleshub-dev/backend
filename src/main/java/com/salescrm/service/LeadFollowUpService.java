@@ -1,16 +1,20 @@
 package com.salescrm.service;
 
 import com.salescrm.service.dto.LeadFollowUpDTO;
+import io.r2dbc.spi.Readable;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
@@ -47,25 +51,35 @@ public class LeadFollowUpService {
     /** What is stored now. {@code reminderId} stays when somebody deleted that reminder; {@code reminderExists} is then false. */
     private record Stored(LocalDate date, LocalTime time, UUID reminderId, boolean reminderExists) {}
 
+    private static final String READ =
+        "SELECT f.lead_id, f.step, f.follow_up_date, f.follow_up_time, f.feedback, " +
+        "COALESCE(NOT e.is_completed AND NOT e.notification_sent, FALSE) AS reminder " +
+        "FROM lead_follow_up f LEFT JOIN crm_events_reminders e ON e.id = f.reminder_id ";
+
+    private static LeadFollowUpDTO toDto(Readable row) {
+        return new LeadFollowUpDTO(
+            row.get("step", Integer.class),
+            row.get("follow_up_date", LocalDate.class),
+            row.get("follow_up_time", LocalTime.class),
+            row.get("feedback", String.class),
+            Boolean.TRUE.equals(row.get("reminder", Boolean.class))
+        );
+    }
+
     /** The filled-in follow-ups, in order. */
     public Flux<LeadFollowUpDTO> findByLead(Long leadId) {
+        return db.sql(READ + "WHERE f.lead_id = :lead ORDER BY f.step").bind("lead", leadId).map(LeadFollowUpService::toDto).all();
+    }
+
+    /** The filled-in follow-ups of every lead that has any, by lead id. */
+    public Mono<Map<Long, List<LeadFollowUpDTO>>> findAll() {
         return db
-            .sql(
-                "SELECT f.step, f.follow_up_date, f.follow_up_time, f.feedback, " +
-                "COALESCE(NOT e.is_completed AND NOT e.notification_sent, FALSE) AS reminder " +
-                "FROM lead_follow_up f LEFT JOIN crm_events_reminders e ON e.id = f.reminder_id WHERE f.lead_id = :lead ORDER BY f.step"
-            )
-            .bind("lead", leadId)
-            .map(row ->
-                new LeadFollowUpDTO(
-                    row.get("step", Integer.class),
-                    row.get("follow_up_date", LocalDate.class),
-                    row.get("follow_up_time", LocalTime.class),
-                    row.get("feedback", String.class),
-                    Boolean.TRUE.equals(row.get("reminder", Boolean.class))
-                )
-            )
-            .all();
+            .sql(READ + "ORDER BY f.lead_id, f.step")
+            .map(row -> Map.entry(row.get("lead_id", Long.class), toDto(row)))
+            .all()
+            .collect(
+                Collectors.groupingBy(Map.Entry::getKey, LinkedHashMap::new, Collectors.mapping(Map.Entry::getValue, Collectors.toList()))
+            );
     }
 
     /**

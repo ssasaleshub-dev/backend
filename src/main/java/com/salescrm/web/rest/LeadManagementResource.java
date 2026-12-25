@@ -126,6 +126,26 @@ public class LeadManagementResource {
     }
 
     /**
+     * {@code PATCH /api/leads/:id/personal} : Save the salutation, address and district of a candidate.
+     */
+    @PatchMapping("/{id}/personal")
+    public Mono<ResponseEntity<LeadDetailedDTO>> updateLeadPersonal(
+        @PathVariable String id,
+        @RequestBody com.salescrm.service.dto.LeadPersonalDTO update
+    ) {
+        if (update.problem() != null) {
+            return Mono.error(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, update.problem()));
+        }
+        Long leadId = com.salescrm.service.util.LeadIdCrypto.decrypt(id);
+        if (leadId == null) {
+            return Mono.just(ResponseEntity.notFound().build());
+        }
+        return leadDetailedService.updatePersonal(leadId, update)
+            .map(ResponseEntity::ok)
+            .defaultIfEmpty(ResponseEntity.notFound().build());
+    }
+
+    /**
      * {@code PATCH /api/leads/:id/assign} : Assign a lead to a staff member.
      *
      * @param id lead ID

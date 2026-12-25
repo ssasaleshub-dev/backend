@@ -61,6 +61,11 @@ public interface LeadDetailedService {
     Mono<LeadDetailedDTO> updateSource(Long id, com.salescrm.domain.enumeration.LeadSource source);
 
     /**
+     * Saves the salutation, address and district that are given. Nothing else on the lead changes.
+     */
+    Mono<LeadDetailedDTO> updatePersonal(Long id, com.salescrm.service.dto.LeadPersonalDTO changed);
+
+    /**
      * Assigns a lead to a staff member.
      *
      * @param id lead ID

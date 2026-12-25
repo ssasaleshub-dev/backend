@@ -49,10 +49,10 @@ public class StaffBiometricResource {
     }
 
     /**
-     * {@code GET /api/attendance/biometric/pending} : Get all pending fingerprint registrations requiring Admin approval.
+     * {@code GET /api/attendance/biometric/pending} : Get all pending fingerprint registrations. Only the super admin sees, approves and revokes them.
      */
     @GetMapping("/pending")
-    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.ADMIN + "\")")
+    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
     public Mono<ResponseEntity<List<StaffBiometricDTO>>> getPendingApprovals() {
         LOG.debug("REST request to get pending biometric approvals");
         return biometricService.getPendingApprovals()
@@ -64,7 +64,7 @@ public class StaffBiometricResource {
      * {@code GET /api/attendance/biometric/credentials} : Get all registered biometric credentials.
      */
     @GetMapping("/credentials")
-    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.ADMIN + "\")")
+    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
     public Mono<ResponseEntity<List<StaffBiometricDTO>>> getAllCredentials() {
         LOG.debug("REST request to get all biometric credentials");
         return biometricService.getAllCredentials()
@@ -87,7 +87,7 @@ public class StaffBiometricResource {
      * {@code PUT /api/attendance/biometric/:id/lock} : Admin locks and approves a staff member's fingerprint on an office device.
      */
     @PutMapping("/{id}/lock")
-    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.ADMIN + "\")")
+    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
     public Mono<ResponseEntity<StaffBiometricDTO>> lockCredential(@PathVariable Long id) {
         LOG.debug("REST request by Admin to lock biometric credential ID: {}", id);
         return SecurityUtils.getCurrentUserLogin()
@@ -100,7 +100,7 @@ public class StaffBiometricResource {
      * {@code PUT /api/attendance/biometric/:id/revoke} : Admin revokes an approved fingerprint credential.
      */
     @PutMapping("/{id}/revoke")
-    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.ADMIN + "\")")
+    @PreAuthorize("hasAuthority(\"" + AuthoritiesConstants.SUPER_ADMIN + "\")")
     public Mono<ResponseEntity<StaffBiometricDTO>> revokeCredential(@PathVariable Long id) {
         LOG.debug("REST request by Admin to revoke biometric credential ID: {}", id);
         return SecurityUtils.getCurrentUserLogin()

@@ -52,6 +52,9 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.salescrm.service.LeadSourceService leadSourceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.LeadPersonalService leadPersonalService;
+
     @Override
     public Flux<LeadDetailedDTO> findAllDetailed() {
         return findAllDetailed(null);
@@ -84,14 +87,17 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         final java.util.Map<Long, Campaign> campaigns;
         final java.util.Map<Long, String> support;
         final java.util.Map<Long, LeadSource> sources;
+        final java.util.Map<Long, com.salescrm.service.dto.LeadPersonalDTO> personal;
 
         Lookups(
             java.util.Map<Long, LeadPreference> prefs,
             java.util.Map<Long, AdSet> adSets,
             java.util.Map<Long, Campaign> campaigns,
             java.util.Map<Long, String> support,
-            java.util.Map<Long, LeadSource> sources
+            java.util.Map<Long, LeadSource> sources,
+            java.util.Map<Long, com.salescrm.service.dto.LeadPersonalDTO> personal
         ) {
+            this.personal = personal;
             this.sources = sources;
             this.support = support;
             this.prefs = prefs;
@@ -105,6 +111,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             LeadDetailedDTO dto = buildDto(lead, prefs.get(lead.getId()), adSet, camp);
             dto.setSupportStaff(support.get(lead.getId()));
             dto.setSource(sources.getOrDefault(lead.getId(), dto.getSource()));
+            if (personal.containsKey(lead.getId())) dto.setPersonal(personal.get(lead.getId()));
             return dto;
         }
     }
@@ -115,8 +122,11 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             adSetRepository.findAll().collectMap(AdSet::getId),
             campaignRepository.findAll().collectMap(Campaign::getId),
             supportStaffService == null ? Mono.just(java.util.Map.<Long, String>of()) : supportStaffService.byLead(),
-            leadSourceService == null ? Mono.just(java.util.Map.<Long, LeadSource>of()) : leadSourceService.byLead()
-        ).map(t -> new Lookups(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5()));
+            leadSourceService == null ? Mono.just(java.util.Map.<Long, LeadSource>of()) : leadSourceService.byLead(),
+            leadPersonalService == null
+                ? Mono.just(java.util.Map.<Long, com.salescrm.service.dto.LeadPersonalDTO>of())
+                : leadPersonalService.byLead()
+        ).map(t -> new Lookups(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5(), t.getT6()));
     }
 
     @Override
@@ -198,6 +208,25 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
 
     @Override
     @Transactional
+    public Mono<LeadDetailedDTO> updatePersonal(Long id, com.salescrm.service.dto.LeadPersonalDTO changed) {
+        return getAccessScope()
+            .flatMap(scope -> leadRepository.findById(id)
+                .flatMap(this::enrichLead)
+                .flatMap(lead -> {
+                    if (!scope.canAccess(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), createdOf(lead))) {
+                        return Mono.error(new AccessDeniedException("Unauthorized to modify this lead"));
+                    }
+                    return leadPersonalService
+                        .save(id, changed)
+                        .then(leadPersonalService.ofLead(id).defaultIfEmpty(new com.salescrm.service.dto.LeadPersonalDTO(null, null, null)))
+                        .doOnNext(lead::setPersonal)
+                        .thenReturn(lead);
+                })
+            );
+    }
+
+    @Override
+    @Transactional
     public Mono<LeadDetailedDTO> updateAssignment(Long id, String assignedTo) {
         // Only administrators may (re)assign leads to staff
         return leadAccessService
@@ -250,6 +279,11 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
                 leadSourceService == null
                     ? Mono.just(dto)
                     : leadSourceService.ofLead(dto.getId()).doOnNext(dto::setSource).thenReturn(dto)
+            )
+            .flatMap(dto ->
+                leadPersonalService == null
+                    ? Mono.just(dto)
+                    : leadPersonalService.ofLead(dto.getId()).doOnNext(dto::setPersonal).thenReturn(dto)
             );
     }
 

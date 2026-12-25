@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Filled in by staff. Existing leads stay empty. -->
+    <changeSet id="20261228000000-1" author="salescrm">
+        <sql>ALTER TABLE lead ADD COLUMN salutation VARCHAR(10), ADD COLUMN address VARCHAR(500), ADD COLUMN district VARCHAR(60);</sql>
+        <rollback>
+            <sql>ALTER TABLE lead DROP COLUMN salutation, DROP COLUMN address, DROP COLUMN district;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

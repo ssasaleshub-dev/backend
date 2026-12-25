@@ -24,6 +24,9 @@ public class LeadDetailedDTO implements Serializable {
 
     /** Picked by a person, or else worked out from the platform. */
     private com.salescrm.domain.enumeration.LeadSource source;
+    private String salutation;
+    private String address;
+    private String district;
     private LeadStatus status;
     private String notes;
     private Instant createdAt;
@@ -409,6 +412,24 @@ public class LeadDetailedDTO implements Serializable {
 
     public void setSource(com.salescrm.domain.enumeration.LeadSource source) {
         this.source = source;
+    }
+
+    public String getSalutation() {
+        return salutation;
+    }
+
+    public String getAddress() {
+        return address;
+    }
+
+    public String getDistrict() {
+        return district;
+    }
+
+    public void setPersonal(LeadPersonalDTO personal) {
+        this.salutation = personal.salutation();
+        this.address = personal.address();
+        this.district = personal.district();
     }
 
     public String getSupportStaff() {

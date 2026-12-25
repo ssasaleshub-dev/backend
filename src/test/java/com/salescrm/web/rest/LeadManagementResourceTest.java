@@ -35,6 +35,24 @@ class LeadManagementResourceTest {
     }
 
     @Test
+    void personalDetailsAreCheckedAndShown() {
+        com.salescrm.service.dto.LeadPersonalDTO good = new com.salescrm.service.dto.LeadPersonalDTO("Mrs", "4 Main Road", "Salem");
+        assertThat(good.problem()).isNull();
+        assertThat(new com.salescrm.service.dto.LeadPersonalDTO("", null, null).problem()).isNull();
+        assertThat(new com.salescrm.service.dto.LeadPersonalDTO(null, "x".repeat(501), null).problem()).isNotNull();
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> leadManagementResource.updateLeadPersonal("958", new com.salescrm.service.dto.LeadPersonalDTO("Moon", null, null)).block()
+        );
+
+        LeadDetailedDTO lead = new LeadDetailedDTO();
+        lead.setPersonal(good);
+        when(leadDetailedService.updatePersonal(958L, good)).thenReturn(Mono.just(lead));
+        LeadDetailedDTO saved = leadManagementResource.updateLeadPersonal("958", good).block().getBody();
+        assertThat(saved.getSalutation() + "/" + saved.getAddress() + "/" + saved.getDistrict()).isEqualTo("Mrs/4 Main Road/Salem");
+    }
+
+    @Test
     void sourceIsReadAndWrittenTheWayTheAppShowsIt() throws Exception {
         com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
         Class<com.salescrm.service.dto.LeadSourceUpdateDTO> type = com.salescrm.service.dto.LeadSourceUpdateDTO.class;
