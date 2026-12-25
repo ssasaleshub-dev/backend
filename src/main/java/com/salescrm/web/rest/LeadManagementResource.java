@@ -109,6 +109,23 @@ public class LeadManagementResource {
     }
 
     /**
+     * {@code PATCH /api/leads/:id/source} : Save where a lead came from (Meta Ads, Calls, Direct Walk-in ...).
+     */
+    @PatchMapping("/{id}/source")
+    public Mono<ResponseEntity<LeadDetailedDTO>> updateLeadSource(
+        @PathVariable String id,
+        @RequestBody com.salescrm.service.dto.LeadSourceUpdateDTO update
+    ) {
+        Long leadId = com.salescrm.service.util.LeadIdCrypto.decrypt(id);
+        if (leadId == null) {
+            return Mono.just(ResponseEntity.notFound().build());
+        }
+        return leadDetailedService.updateSource(leadId, update.source())
+            .map(ResponseEntity::ok)
+            .defaultIfEmpty(ResponseEntity.notFound().build());
+    }
+
+    /**
      * {@code PATCH /api/leads/:id/assign} : Assign a lead to a staff member.
      *
      * @param id lead ID

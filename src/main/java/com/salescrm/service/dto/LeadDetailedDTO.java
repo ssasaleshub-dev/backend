@@ -21,6 +21,9 @@ public class LeadDetailedDTO implements Serializable {
     private Instant createdTime;
     private Boolean isOrganic;
     private PlatformType platform;
+
+    /** Picked by a person, or else worked out from the platform. */
+    private com.salescrm.domain.enumeration.LeadSource source;
     private LeadStatus status;
     private String notes;
     private Instant createdAt;
@@ -398,6 +401,14 @@ public class LeadDetailedDTO implements Serializable {
 
     public void setAssignedTo(String assignedTo) {
         this.assignedTo = assignedTo;
+    }
+
+    public com.salescrm.domain.enumeration.LeadSource getSource() {
+        return source;
+    }
+
+    public void setSource(com.salescrm.domain.enumeration.LeadSource source) {
+        this.source = source;
     }
 
     public String getSupportStaff() {

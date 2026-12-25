@@ -55,11 +55,11 @@ final class LeadBackupWorkbook {
         "DOMESTIC_COLLEGE_ADMISSION", "Other college",
         "OTHER_VISA", "Other Visa"
     );
-    private static final Map<PlatformType, String> SOURCE = Map.of(
+    private static final Map<PlatformType, String> PLATFORM = Map.of(
         PlatformType.IG, "Instagram",
         PlatformType.FB, "Facebook",
         PlatformType.WHATSAPP, "WhatsApp",
-        PlatformType.OTHER, "Direct / Walk-in"
+        PlatformType.OTHER, "Other"
     );
 
     private record Column(String title, int width, Function<LeadDetailedDTO, Object> value) {}
@@ -153,7 +153,8 @@ final class LeadBackupWorkbook {
             new Column("Call status", 20, l -> callStatus(l.getNotes())),
             new Column("Lead quality", 14, l -> l.getLeadQuality() == null ? "" : l.getLeadQuality().getLabel()),
             new Column("Responsible person", 20, l -> owner(l.getAssignedTo(), staffNames)),
-            new Column("Source", 16, l -> l.getPlatform() == null ? "" : SOURCE.get(l.getPlatform())),
+            new Column("Source", 16, l -> l.getSource() == null ? "" : l.getSource().getLabel()),
+            new Column("Platform", 14, l -> l.getPlatform() == null ? "" : PLATFORM.get(l.getPlatform())),
             new Column("Campaign", 34, LeadDetailedDTO::getCampaignName),
             new Column("Ad set", 26, LeadDetailedDTO::getAdSetName),
             new Column("Ad", 26, LeadDetailedDTO::getAdName),

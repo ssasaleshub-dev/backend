@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.salescrm.domain.enumeration.LeadQuality;
+import com.salescrm.domain.enumeration.LeadSource;
+import com.salescrm.domain.enumeration.PlatformType;
 import com.salescrm.domain.enumeration.LeadStatus;
 import com.salescrm.service.LeadDetailedService;
 import com.salescrm.service.dto.LeadDetailedDTO;
@@ -30,6 +32,27 @@ class LeadManagementResourceTest {
     @BeforeEach
     void setUp() {
         leadManagementResource = new LeadManagementResource(leadDetailedService);
+    }
+
+    @Test
+    void sourceIsReadAndWrittenTheWayTheAppShowsIt() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        Class<com.salescrm.service.dto.LeadSourceUpdateDTO> type = com.salescrm.service.dto.LeadSourceUpdateDTO.class;
+        assertThat(json.readValue("{\"source\":\"Direct Walk-in\"}", type).source()).isEqualTo(LeadSource.WALK_IN);
+        assertThat(json.readValue("{\"source\":null}", type).source()).isNull();
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> json.readValue("{\"source\":\"Moon\"}", type));
+
+        assertThat(LeadSource.ofPlatform(PlatformType.IG)).isEqualTo(LeadSource.META_ADS);
+        assertThat(LeadSource.ofPlatform(PlatformType.WHATSAPP)).isEqualTo(LeadSource.DIRECT_WHATSAPP);
+        assertThat(LeadSource.ofPlatform(null)).isEqualTo(LeadSource.OTHER);
+
+        LeadDetailedDTO lead = new LeadDetailedDTO();
+        lead.setSource(LeadSource.CALLS);
+        assertThat(json.valueToTree(lead).get("source").asText()).isEqualTo("Calls");
+        when(leadDetailedService.updateSource(958L, LeadSource.CALLS)).thenReturn(Mono.just(lead));
+        assertThat(
+            leadManagementResource.updateLeadSource("958", new com.salescrm.service.dto.LeadSourceUpdateDTO(LeadSource.CALLS)).block().getBody()
+        ).isSameAs(lead);
     }
 
     @Test

@@ -56,6 +56,11 @@ public interface LeadDetailedService {
     Mono<LeadDetailedDTO> updateQuality(Long id, LeadQuality quality);
 
     /**
+     * Saves where a lead came from. Nothing else on the lead changes.
+     */
+    Mono<LeadDetailedDTO> updateSource(Long id, com.salescrm.domain.enumeration.LeadSource source);
+
+    /**
      * Assigns a lead to a staff member.
      *
      * @param id lead ID

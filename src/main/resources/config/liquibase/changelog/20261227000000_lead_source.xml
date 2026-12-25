@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Meta Ads, Calls, Walk-in ... picked by staff. Existing leads stay empty and follow from their platform. -->
+    <changeSet id="20261227000000-1" author="salescrm">
+        <sql>ALTER TABLE lead ADD COLUMN lead_source VARCHAR(20);</sql>
+        <rollback>
+            <sql>ALTER TABLE lead DROP COLUMN lead_source;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
