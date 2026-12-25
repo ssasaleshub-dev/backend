@@ -112,20 +112,11 @@ public class ReminderNotificationScheduler {
                 }
                 final String message = tempMessage;
 
-                String targetUserId = (event.getUserId() != null && !event.getUserId().isBlank()) ? event.getUserId() : "admin";
+                String ownerId = (event.getUserId() != null && !event.getUserId().isBlank()) ? event.getUserId() : "admin";
                 // Reference the reminder itself, not the lead: a lead can have many reminders, and each
                 // one must produce its own notification. The push data below still carries the lead.
                 String refId = event.getId() != null ? event.getId().toString() : null;
                 String refType = "EVENT";
-
-                    CrmNotification notification = new CrmNotification();
-                    notification.setUserId(targetUserId);
-                    notification.setTitle(title);
-                    notification.setMessage(message);
-                    notification.setType("REMINDER");
-                    notification.setIsRead(Boolean.FALSE);
-                    notification.setReferenceId(refId);
-                    notification.setReferenceType(refType);
 
                     Map<String, String> data = new HashMap<>();
                     if (event.getCandidateId() != null) {
@@ -142,59 +133,75 @@ public class ReminderNotificationScheduler {
                     data.put("title", title);
                     data.put("message", message);
 
-                    // Save event update and notification, then dispatch FCM push strictly to original owner
+                    // Save event update and notification, then dispatch FCM push strictly to the people of this reminder
                     return crmEventRepository.claimForDispatch(event.getId())
                         .filter(claimed -> claimed > 0)
-                        .flatMap(claimed -> crmNotificationService.createNotification(notification))
-                        .doOnNext(savedNotif -> {
-                            if (firebasePushNotificationService != null && targetUserId != null) {
-                                // Send strictly to the original reminder receiver ONLY - NEVER broadcast to all users
-                                firebasePushNotificationService.sendPushNotification(
-                                    targetUserId,
-                                    title,
-                                    message,
-                                    data
-                                );
-                            }
-                            if (crmEmailService != null && userRepository != null && targetUserId != null) {
-                                Mono<String> candidateResolver = (cleanCandidate != null && !cleanCandidate.isBlank())
-                                    ? Mono.just(cleanCandidate)
-                                    : (event.getCandidateId() != null && leadDetailedService != null
-                                        ? leadDetailedService.findDetailedById(event.getCandidateId())
-                                            .map(dto -> dto.getCustomerName() != null ? dto.getCustomerName() : "")
-                                            .defaultIfEmpty("")
-                                        : Mono.just(""));
+                        .flatMapMany(claimed -> peopleOf(event, ownerId).flatMapMany(Flux::fromIterable))
+                        .concatMap(targetUserId -> {
+                            CrmNotification notification = new CrmNotification();
+                            notification.setUserId(targetUserId);
+                            notification.setTitle(title);
+                            notification.setMessage(message);
+                            notification.setType("REMINDER");
+                            notification.setIsRead(Boolean.FALSE);
+                            notification.setReferenceId(refId);
+                            notification.setReferenceType(refType);
+                            return crmNotificationService.createNotification(notification)
+                                .doOnNext(savedNotif -> {
+                                    if (firebasePushNotificationService != null && targetUserId != null) {
+                                        // Send strictly to the original reminder receiver ONLY - NEVER broadcast to all users
+                                        firebasePushNotificationService.sendPushNotification(
+                                            targetUserId,
+                                            title,
+                                            message,
+                                            data
+                                        );
+                                    }
+                                    if (crmEmailService != null && userRepository != null && targetUserId != null) {
+                                        Mono<String> candidateResolver = (cleanCandidate != null && !cleanCandidate.isBlank())
+                                            ? Mono.just(cleanCandidate)
+                                            : (event.getCandidateId() != null && leadDetailedService != null
+                                                ? leadDetailedService.findDetailedById(event.getCandidateId())
+                                                    .map(dto -> dto.getCustomerName() != null ? dto.getCustomerName() : "")
+                                                    .defaultIfEmpty("")
+                                                : Mono.just(""));
 
-                                candidateResolver.flatMap(resolvedCandidate ->
-                                    userRepository.findOneByLogin(targetUserId)
-                                        .switchIfEmpty(userRepository.findOneByEmailIgnoreCase(targetUserId))
-                                        .flatMap(user -> {
-                                            if (user.getEmail() != null && !user.getEmail().isBlank()) {
-                                                String userName = (user.getFirstName() != null && !user.getFirstName().isBlank())
-                                                    ? user.getFirstName()
-                                                    : user.getLogin();
-                                                String dateStr = event.getEventDate() != null ? DATE_FORMATTER.format(event.getEventDate()) : "Today";
-                                                return crmEmailService.sendCalendarReminderEmail(
-                                                    user.getEmail(),
-                                                    userName,
-                                                    title,
-                                                    dateStr,
-                                                    timeStr,
-                                                    event.getDescription(),
-                                                    resolvedCandidate,
-                                                    event.getMeetingLink(),
-                                                    false
-                                                );
-                                            }
+                                        candidateResolver.flatMap(resolvedCandidate ->
+                                            userRepository.findOneByLogin(targetUserId)
+                                                .switchIfEmpty(userRepository.findOneByEmailIgnoreCase(targetUserId))
+                                                .flatMap(user -> {
+                                                    if (user.getEmail() != null && !user.getEmail().isBlank()) {
+                                                        String userName = (user.getFirstName() != null && !user.getFirstName().isBlank())
+                                                            ? user.getFirstName()
+                                                            : user.getLogin();
+                                                        String dateStr = event.getEventDate() != null ? DATE_FORMATTER.format(event.getEventDate()) : "Today";
+                                                        return crmEmailService.sendCalendarReminderEmail(
+                                                            user.getEmail(),
+                                                            userName,
+                                                            title,
+                                                            dateStr,
+                                                            timeStr,
+                                                            event.getDescription(),
+                                                            resolvedCandidate,
+                                                            event.getMeetingLink(),
+                                                            false
+                                                        );
+                                                    }
+                                                    return Mono.empty();
+                                                })
+                                        )
+                                        .onErrorResume(err -> {
+                                            LOG.warn("Failed to dispatch calendar reminder email for user {}: {}", targetUserId, err.getMessage());
                                             return Mono.empty();
                                         })
-                                )
-                                .onErrorResume(err -> {
-                                    LOG.warn("Failed to dispatch calendar reminder email for user {}: {}", targetUserId, err.getMessage());
-                                    return Mono.empty();
+                                        .subscribe();
+                                    }
                                 })
-                                .subscribe();
-                            }
+                                // A problem for one person must not stop the others
+                                .onErrorResume(err -> {
+                                    LOG.error("Reminder {} could not be dispatched: {}", event.getId(), err.getMessage());
+                                    return Mono.empty();
+                                });
                         })
                         .onErrorResume(err -> {
                             LOG.error("Reminder {} could not be dispatched: {}", event.getId(), err.getMessage());
@@ -205,6 +212,16 @@ public class ReminderNotificationScheduler {
                 success -> LOG.debug("Processed reminder notification"),
                 error -> LOG.error("Error evaluating reminder notifications: {}", error.getMessage())
             );
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SupportStaffService supportStaffService;
+
+    /** The owner; for a lead that is with a support person, also that person and the responsible person. */
+    private Mono<java.util.List<String>> peopleOf(CrmEvent event, String owner) {
+        return supportStaffService == null || event.getCandidateId() == null
+            ? Mono.just(java.util.List.of(owner))
+            : supportStaffService.reminderPeople(event.getId(), event.getCandidateId(), owner);
     }
 
     /**

@@ -9,6 +9,9 @@ public interface CrmEventService {
 
     Flux<CrmEvent> getEvents(String userId, Long candidateId);
 
+    /** Every reminder of these leads, whoever set it. */
+    Flux<CrmEvent> getEventsOfLeads(java.util.Collection<Long> leadIds);
+
     Mono<CrmEvent> getEventById(UUID id);
 
     Mono<CrmEvent> createEvent(CrmEvent event);

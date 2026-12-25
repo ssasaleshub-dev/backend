@@ -63,6 +63,33 @@ class ReminderNotificationSchedulerTest {
     }
 
     @Test
+    void aSharedLeadReminderReachesEveryoneEvenWhenOnePersonFails() {
+        CrmEventRepository events = mock(CrmEventRepository.class);
+        CrmNotificationService notifications = mock(CrmNotificationService.class);
+        FirebasePushNotificationService push = mock(FirebasePushNotificationService.class);
+        SupportStaffService support = mock(SupportStaffService.class);
+        CrmEvent event = due(42L, "Call back");
+        when(events.findPendingReminders(any())).thenReturn(Flux.just(event));
+        when(events.claimForDispatch(any())).thenReturn(Mono.just(1));
+        when(support.reminderPeople(event.getId(), 42L, "ranjani")).thenReturn(Mono.just(java.util.List.of("boss", "ranjani", "sam")));
+        when(notifications.createNotification(any())).thenAnswer(i -> {
+            CrmNotification n = i.getArgument(0);
+            return "boss".equals(n.getUserId()) ? Mono.error(new IllegalStateException("x")) : Mono.just(n);
+        });
+        ReminderNotificationScheduler scheduler = new ReminderNotificationScheduler(
+            events, mock(CrmNotificationRepository.class), notifications, push, null, null, null
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "supportStaffService", support);
+
+        scheduler.scanAndDispatchReminders();
+
+        verify(events, times(1)).claimForDispatch(any());
+        verify(push).sendPushNotification(org.mockito.ArgumentMatchers.eq("ranjani"), any(), any(), any());
+        verify(push).sendPushNotification(org.mockito.ArgumentMatchers.eq("sam"), any(), any(), any());
+        verify(push, times(2)).sendPushNotification(any(), any(), any(), any());
+    }
+
+    @Test
     void aReminderAlreadyClaimedElsewhereIsNotSentAgain() {
         CrmEventRepository events = mock(CrmEventRepository.class);
         CrmNotificationService notifications = mock(CrmNotificationService.class);

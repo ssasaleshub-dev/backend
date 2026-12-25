@@ -11,6 +11,7 @@ import java.util.Set;
  *   <li>Staff: leads in the categories an admin gave them (one role per category, a person can hold
  *       several), plus any lead assigned to them personally.</li>
  *   <li>A lead with no category is admin-only until it is assigned or given one.</li>
+ *   <li>Support staff: only the leads given to them, whatever the category, assignee or date.</li>
  *   <li>Not signed in: no leads.</li>
  * </ul>
  */
@@ -21,17 +22,26 @@ public final class LeadAccessScope {
     private final Set<String> authorities;
     /** Staff only see leads created on or after this moment; null = no limit. Admins are never limited. */
     private final Instant staffCutoff;
+    private final boolean support;
+    /** The leads given to this support person; not used for anyone else. */
+    private final Set<Long> supportLeads;
 
     public LeadAccessScope(String login, Set<String> authorities) {
         this(login, authorities, null);
     }
 
     public LeadAccessScope(String login, Set<String> authorities, Instant staffCutoff) {
+        this(login, authorities, staffCutoff, Set.of());
+    }
+
+    public LeadAccessScope(String login, Set<String> authorities, Instant staffCutoff, Set<Long> supportLeads) {
         this.staffCutoff = staffCutoff;
         Set<String> auths = authorities != null ? authorities : Collections.emptySet();
         this.login = login != null ? login.trim() : "";
         this.admin = auths.contains(AuthoritiesConstants.ADMIN);
         this.authorities = Set.copyOf(auths);
+        this.support = !admin && auths.contains(AuthoritiesConstants.SUPPORT_STAFF);
+        this.supportLeads = support ? Set.copyOf(supportLeads) : Set.of();
     }
 
     public String getLogin() {
@@ -42,9 +52,28 @@ public final class LeadAccessScope {
         return admin;
     }
 
-    /** Leads created before this moment are hidden from this user; null = no limit (always null for admins). */
+    public boolean isSupport() {
+        return support;
+    }
+
+    public Set<Long> getSupportLeads() {
+        return supportLeads;
+    }
+
+    /** The check for one lead. The checks without a lead id never let support staff in. */
+    public boolean canAccess(Long leadId, String visaType, String assignedTo, Instant created) {
+        return support ? leadId != null && supportLeads.contains(leadId) : canAccess(visaType, assignedTo, created);
+    }
+
+    public boolean isVisible(Long leadId, String visaType, String assignedTo, String requestedVisaType, Instant created) {
+        return support
+            ? canAccess(leadId, visaType, assignedTo, created) && matchesFilter(visaType, requestedVisaType)
+            : isVisible(visaType, assignedTo, requestedVisaType, created);
+    }
+
+    /** Leads created before this moment are hidden from this user; null = no limit (always null for admins and support staff). */
     public Instant getCreatedCutoff() {
-        return admin ? null : staffCutoff;
+        return admin || support ? null : staffCutoff;
     }
 
     /** The role that opens a lead of this category, or null when the lead has no known category. */
@@ -68,7 +97,7 @@ public final class LeadAccessScope {
      * staff only see leads created on or after the cut-off date (a lead with no date is hidden then).
      */
     public boolean createdVisible(Instant created) {
-        if (admin || staffCutoff == null) {
+        if (admin || support || staffCutoff == null) {
             return true;
         }
         return created != null && !created.isBefore(staffCutoff);
@@ -85,7 +114,7 @@ public final class LeadAccessScope {
     /** True when this user may access a lead with the given visa type and assignee. */
     public boolean canAccess(String visaType, String assignedTo) {
         if (admin) return true;
-        if (login.isEmpty()) return false;
+        if (support || login.isEmpty()) return false;
         if (assignedTo != null && login.equalsIgnoreCase(assignedTo.trim())) return true;
         String role = roleFor(visaType);
         return role != null && authorities.contains(role);
@@ -96,11 +125,12 @@ public final class LeadAccessScope {
      * filter; for non-admins it can only narrow results, never widen them.
      */
     public boolean isVisible(String visaType, String assignedTo, String requestedVisaType) {
-        boolean filtered = requestedVisaType != null && !requestedVisaType.isBlank() && !"ALL".equalsIgnoreCase(requestedVisaType);
+        return canAccess(visaType, assignedTo) && matchesFilter(visaType, requestedVisaType);
+    }
 
-        if (!canAccess(visaType, assignedTo)) {
-            return false;
-        }
+    /** True without a list filter, or when the category fits it. */
+    public static boolean matchesFilter(String visaType, String requestedVisaType) {
+        boolean filtered = requestedVisaType != null && !requestedVisaType.isBlank() && !"ALL".equalsIgnoreCase(requestedVisaType);
         return !filtered || matchesVisaType(visaType, requestedVisaType);
     }
 

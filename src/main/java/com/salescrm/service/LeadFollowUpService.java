@@ -131,6 +131,18 @@ public class LeadFollowUpService {
         return sql.then();
     }
 
+    /** The reminder belongs to the responsible person; who set it is kept beside it. */
+    private Mono<Void> noteSetter(UUID id, String login) {
+        return db
+            .sql(
+                "INSERT INTO lead_reminder_setter (event_id, login) SELECT e.id, LOWER(:login) FROM crm_events_reminders e WHERE e.id = :id " +
+                "ON CONFLICT (event_id) DO UPDATE SET login = EXCLUDED.login"
+            )
+            .bind("login", login)
+            .bind("id", id)
+            .then();
+    }
+
     /** Makes, moves or removes the reminder; gives the id to keep with the follow-up, or nothing. */
     private Mono<UUID> saveReminder(Long leadId, int step, LocalDate date, LocalTime time, String feedback, Stored old, String login) {
         boolean moved = !Objects.equals(date, old.date()) || !Objects.equals(time, old.time());
@@ -178,6 +190,7 @@ public class LeadFollowUpService {
             .bind("time", time)
             .bind("lead", leadId)
             .then()
+            .then(noteSetter(id, login))
             .thenReturn(id);
     }
 }

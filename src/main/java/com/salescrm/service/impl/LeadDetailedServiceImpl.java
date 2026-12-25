@@ -45,6 +45,9 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         this.metaConversionsClient = metaConversionsClient;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.SupportStaffService supportStaffService;
+
     @Override
     public Flux<LeadDetailedDTO> findAllDetailed() {
         return findAllDetailed(null);
@@ -55,7 +58,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return getAccessScope()
             .flatMapMany(scope -> loadLookups().flatMapMany(lk -> leadRepository.findAll()
                 .map(lead -> lk.build(lead))
-                .filter(lead -> scope.isVisible(lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
+                .filter(lead -> scope.isVisible(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
                 .sort(NEWEST_FIRST))
             );
     }
@@ -75,8 +78,15 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         final java.util.Map<Long, LeadPreference> prefs;
         final java.util.Map<Long, AdSet> adSets;
         final java.util.Map<Long, Campaign> campaigns;
+        final java.util.Map<Long, String> support;
 
-        Lookups(java.util.Map<Long, LeadPreference> prefs, java.util.Map<Long, AdSet> adSets, java.util.Map<Long, Campaign> campaigns) {
+        Lookups(
+            java.util.Map<Long, LeadPreference> prefs,
+            java.util.Map<Long, AdSet> adSets,
+            java.util.Map<Long, Campaign> campaigns,
+            java.util.Map<Long, String> support
+        ) {
+            this.support = support;
             this.prefs = prefs;
             this.adSets = adSets;
             this.campaigns = campaigns;
@@ -85,7 +95,9 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         LeadDetailedDTO build(Lead lead) {
             AdSet adSet = lead.getAd() != null && lead.getAd().getAdSetId() != null ? adSets.get(lead.getAd().getAdSetId()) : null;
             Campaign camp = adSet != null && adSet.getCampaignId() != null ? campaigns.get(adSet.getCampaignId()) : null;
-            return buildDto(lead, prefs.get(lead.getId()), adSet, camp);
+            LeadDetailedDTO dto = buildDto(lead, prefs.get(lead.getId()), adSet, camp);
+            dto.setSupportStaff(support.get(lead.getId()));
+            return dto;
         }
     }
 
@@ -93,8 +105,9 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return Mono.zip(
             preferenceRepository.findAll().filter(p -> p.getLeadId() != null).collectMap(LeadPreference::getLeadId),
             adSetRepository.findAll().collectMap(AdSet::getId),
-            campaignRepository.findAll().collectMap(Campaign::getId)
-        ).map(t -> new Lookups(t.getT1(), t.getT2(), t.getT3()));
+            campaignRepository.findAll().collectMap(Campaign::getId),
+            supportStaffService == null ? Mono.just(java.util.Map.<Long, String>of()) : supportStaffService.byLead()
+        ).map(t -> new Lookups(t.getT1(), t.getT2(), t.getT3(), t.getT4()));
     }
 
     @Override
@@ -102,7 +115,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return getAccessScope()
             .flatMap(scope -> leadRepository.findById(id)
                 .flatMap(this::enrichLead)
-                .filter(lead -> scope.canAccess(lead.getVisaType(), lead.getAssignedTo(), createdOf(lead)))
+                .filter(lead -> scope.canAccess(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), createdOf(lead)))
             );
     }
 
@@ -117,7 +130,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             .flatMap(scope -> leadRepository.findById(id)
                 .flatMap(this::enrichLead)
                 .flatMap(enriched -> {
-                    if (!scope.canAccess(enriched.getVisaType(), enriched.getAssignedTo(), createdOf(enriched))) {
+                    if (!scope.canAccess(enriched.getId(), enriched.getVisaType(), enriched.getAssignedTo(), createdOf(enriched))) {
                         return Mono.error(new AccessDeniedException("Unauthorized to modify this lead"));
                     }
                     return leadRepository.findById(id)
@@ -149,7 +162,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             .flatMap(scope -> leadRepository.findById(id)
                 .flatMap(this::enrichLead)
                 .flatMap(lead -> {
-                    if (!scope.canAccess(lead.getVisaType(), lead.getAssignedTo(), createdOf(lead))) {
+                    if (!scope.canAccess(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), createdOf(lead))) {
                         return Mono.error(new AccessDeniedException("Unauthorized to modify this lead"));
                     }
                     lead.setLeadQuality(quality);
@@ -162,7 +175,10 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
     @Transactional
     public Mono<LeadDetailedDTO> updateAssignment(Long id, String assignedTo) {
         // Only administrators may (re)assign leads to staff
-        return leadAccessService.requireAdmin().then(leadRepository.findById(id))
+        return leadAccessService
+            .requireAdmin()
+            .then(leadAccessService.checkCanBeResponsible(assignedTo))
+            .then(leadRepository.findById(id))
             .flatMap(lead -> preferenceRepository.findOneByLeadId(id)
                 .switchIfEmpty(
                     Mono.defer(() -> {
@@ -199,7 +215,12 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
                 ? campaignRepository.findById(adSet.getCampaignId()).map(java.util.Optional::of).defaultIfEmpty(java.util.Optional.empty())
                 : Mono.just(java.util.Optional.<Campaign>empty());
             return campMono.map(c -> buildDto(lead, t.getT1().orElse(null), adSet, c.orElse(null)));
-        });
+        })
+            .flatMap(dto ->
+                supportStaffService == null
+                    ? Mono.just(dto)
+                    : supportStaffService.ofLead(dto.getId()).doOnNext(dto::setSupportStaff).thenReturn(dto)
+            );
     }
 
     private LeadDetailedDTO buildDto(Lead lead, LeadPreference pref, AdSet adSet, Campaign camp) {

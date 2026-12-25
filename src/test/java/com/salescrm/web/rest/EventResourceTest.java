@@ -103,6 +103,25 @@ class EventResourceTest {
     }
 
     @Test
+    void supportStaffSeeTheirOwnRemindersAndThoseOfTheirLeadsOnly() {
+        com.salescrm.service.SupportStaffService support = org.mockito.Mockito.mock(com.salescrm.service.SupportStaffService.class);
+        LeadAccessService access = new LeadAccessService(leadPreferenceRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(access, "supportStaffService", support);
+        EventResource resource = new EventResource(crmEventService, null, null, access);
+        org.springframework.test.util.ReflectionTestUtils.setField(resource, "supportStaffService", support);
+        CrmEvent personal = event(UUID.randomUUID(), "sam", null);
+        CrmEvent takenBack = event(UUID.randomUUID(), "sam", 8L);
+        CrmEvent byStaff = event(UUID.randomUUID(), "ranjani", 7L);
+        when(support.leadIdsOf("sam")).thenReturn(Mono.just(java.util.Set.of(7L)));
+        when(crmEventService.getEvents(eq("sam"), eq(null))).thenReturn(Flux.just(personal, takenBack));
+        when(crmEventService.getEventsOfLeads(java.util.Set.of(7L))).thenReturn(Flux.just(byStaff));
+
+        List<CrmEvent> seen = as(resource.getEvents(null, null), "sam", AuthoritiesConstants.SUPPORT_STAFF).block().getBody();
+
+        assertThat(seen).containsExactlyInAnyOrder(personal, byStaff);
+    }
+
+    @Test
     void shouldCreateEvent() {
         UUID eventId = UUID.randomUUID();
         CrmEvent input = event(null, "counselor1", null);

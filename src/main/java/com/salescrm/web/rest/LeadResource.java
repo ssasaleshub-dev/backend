@@ -70,8 +70,9 @@ public class LeadResource {
         if (leadDTO.getId() != null) {
             throw new BadRequestAlertException("A new lead cannot already have an ID", ENTITY_NAME, "idexists");
         }
-        return leadService
-            .save(leadDTO)
+        return leadAccessService
+            .checkCanAddLeads()
+            .then(Mono.defer(() -> leadService.save(leadDTO)))
             .map(result -> {
                 try {
                     return ResponseEntity.created(new URI("/api/leads/" + result.getId()))

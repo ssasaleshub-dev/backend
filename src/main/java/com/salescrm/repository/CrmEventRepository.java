@@ -19,6 +19,8 @@ public interface CrmEventRepository extends ReactiveCrudRepository<CrmEvent, UUI
 
     Flux<CrmEvent> findAllByCandidateId(Long candidateId);
 
+    Flux<CrmEvent> findAllByCandidateIdIn(java.util.Collection<Long> candidateIds);
+
     @Query("SELECT * FROM crm_events_reminders WHERE is_completed = false AND notification_sent = false AND event_date <= :date")
     Flux<CrmEvent> findPendingReminders(LocalDate date);
 

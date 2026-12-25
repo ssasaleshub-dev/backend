@@ -97,6 +97,9 @@ public class LeadDetailedDTO implements Serializable {
     private String leadConfirm;
     private String assignedTo;
 
+    /** Login of the support person this lead is with; empty when there is none. */
+    private String supportStaff;
+
     // Survey / timeline fields
     private String budgetRange;
     private String purchaseTimeline;
@@ -395,6 +398,14 @@ public class LeadDetailedDTO implements Serializable {
 
     public void setAssignedTo(String assignedTo) {
         this.assignedTo = assignedTo;
+    }
+
+    public String getSupportStaff() {
+        return supportStaff;
+    }
+
+    public void setSupportStaff(String supportStaff) {
+        this.supportStaff = supportStaff;
     }
 
     public com.salescrm.domain.enumeration.LeadQuality getLeadQuality() {

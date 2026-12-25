@@ -11,8 +11,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.salescrm.repository.LeadPreferenceRepository;
 import com.salescrm.security.LeadAccessScope;
 import com.salescrm.security.SecurityUtils;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 
 /**
@@ -38,6 +40,9 @@ public class LeadAccessService {
     @Autowired(required = false)
     private UserRepository userRepository;
 
+    @Autowired(required = false)
+    private SupportStaffService supportStaffService;
+
     /** Roles are read from the database, so an admin's change applies at once and not at the next login. */
     private Mono<Set<String>> authoritiesOf(String login) {
         Mono<Set<String>> fromToken = SecurityUtils.getCurrentUserAuthorities();
@@ -55,9 +60,12 @@ public class LeadAccessService {
         return SecurityUtils.getCurrentUserLogin()
             .defaultIfEmpty("")
             .flatMap(login ->
-                Mono.zip(authoritiesOf(login), cutoff).map(t ->
-                    new LeadAccessScope(login, t.getT1(), Instant.EPOCH.equals(t.getT2()) ? null : t.getT2())
-                )
+                Mono.zip(authoritiesOf(login), cutoff).flatMap(t -> {
+                    LeadAccessScope scope = new LeadAccessScope(login, t.getT1(), Instant.EPOCH.equals(t.getT2()) ? null : t.getT2());
+                    return scope.isSupport() && supportStaffService != null
+                        ? supportStaffService.leadIdsOf(login).map(leads -> new LeadAccessScope(login, t.getT1(), null, leads))
+                        : Mono.just(scope);
+                })
             );
     }
 
@@ -72,6 +80,26 @@ public class LeadAccessService {
             .flatMap(scope -> scope.isAdmin() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("Administrator access required")));
     }
 
+    /** Support staff are never a lead's responsible person; they get leads through the support field. */
+    public Mono<Void> checkCanBeResponsible(String login) {
+        if (supportStaffService == null || login == null || login.isBlank()) {
+            return Mono.empty();
+        }
+        return supportStaffService
+            .isSupport(login)
+            .flatMap(yes ->
+                yes
+                    ? Mono.<Void>error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Support staff cannot be the responsible person"))
+                    : Mono.<Void>empty()
+            );
+    }
+
+    /** Support staff work only on the leads given to them, so they add no leads or contacts. */
+    public Mono<Void> checkCanAddLeads() {
+        return currentScope()
+            .flatMap(scope -> scope.isSupport() ? Mono.error(new AccessDeniedException("Support staff cannot add new leads")) : Mono.<Void>empty());
+    }
+
     /** True when the current user may access the lead. A lead without a preference is admin-only. */
     public Mono<Boolean> canAccessLead(Long leadId) {
         return currentScope().flatMap(scope -> canAccessLead(scope, leadId));
@@ -84,6 +112,9 @@ public class LeadAccessService {
         }
         if (scope.isAdmin()) {
             return Mono.just(true);
+        }
+        if (scope.isSupport()) {
+            return Mono.just(scope.getSupportLeads().contains(leadId));
         }
         return preferenceRepository
             .findOneByLeadId(leadId)
@@ -118,6 +149,11 @@ public class LeadAccessService {
         return currentScope().flatMap(scope -> {
             if (scope.isAdmin()) {
                 return Mono.<Void>empty();
+            }
+            if (scope.isSupport()) {
+                return scope.getSupportLeads().contains(leadId)
+                    ? Mono.<Void>empty()
+                    : Mono.<Void>error(new AccessDeniedException("You do not have access to this lead"));
             }
             return preferenceRepository
                 .findOneByLeadId(leadId)

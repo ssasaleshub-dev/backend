@@ -90,6 +90,39 @@ class LeadAccessScopeTest {
     }
 
     @Test
+    void supportStaffSeeOnlyTheLeadsGivenToThem() {
+        java.time.Instant cutoff = java.time.Instant.parse("2026-12-01T00:00:00Z");
+        java.time.Instant old = cutoff.minusSeconds(60);
+        LeadAccessScope support = new LeadAccessScope(
+            "sam",
+            java.util.Set.of(AuthoritiesConstants.SUPPORT_STAFF, AuthoritiesConstants.WORK_VISA),
+            cutoff,
+            java.util.Set.of(7L)
+        );
+
+        assertThat(support.canAccess(7L, "LLB_ADMISSION", "ranjani", old)).isTrue();
+        assertThat(support.canAccess(8L, "WORK_VISA", "sam", cutoff)).isFalse();
+        assertThat(support.canAccess(null, "WORK_VISA", "sam", cutoff)).isFalse();
+        assertThat(support.isVisible(7L, "LLB_ADMISSION", "ranjani", "WORK_VISA", old)).isFalse();
+        assertThat(support.isVisible(7L, "LLB_ADMISSION", "ranjani", "ALL", old)).isTrue();
+        // A check that knows no lead id never lets them in
+        assertThat(support.canAccess("WORK_VISA", "sam")).isFalse();
+        assertThat(support.canAccess("WORK_VISA", "sam", cutoff)).isFalse();
+        assertThat(support.isVisible("WORK_VISA", "sam", null)).isFalse();
+    }
+
+    @Test
+    void supportLeadsChangeNothingForStaffAndAdmins() {
+        LeadAccessScope staff = new LeadAccessScope("ravi", java.util.Set.of(AuthoritiesConstants.WORK_VISA), null, java.util.Set.of(7L));
+        assertThat(staff.isSupport()).isFalse();
+        assertThat(staff.canAccess(7L, "LLB_ADMISSION", null, null)).isFalse();
+        assertThat(staff.canAccess(8L, "WORK_VISA", null, null)).isTrue();
+        LeadAccessScope admin = scope("boss", AuthoritiesConstants.ADMIN, AuthoritiesConstants.SUPPORT_STAFF);
+        assertThat(admin.isSupport()).isFalse();
+        assertThat(admin.canAccess(9L, null, null, null)).isTrue();
+    }
+
+    @Test
     void usersWithoutACategoryAndSignedOutUsersSeeNothing() {
         LeadAccessScope plain = scope("guest", AuthoritiesConstants.USER);
         assertThat(plain.canAccess("WORK_VISA", null)).isFalse();

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Only new tables and a new role; nothing that exists is changed. All logins are stored in lower case. -->
+    <changeSet id="20261226000000-1" author="salescrm">
+        <sql>
+            INSERT INTO jhi_authority (name)
+            SELECT 'ROLE_SUPPORT_STAFF'
+            WHERE NOT EXISTS (SELECT 1 FROM jhi_authority a WHERE a.name = 'ROLE_SUPPORT_STAFF');
+
+            -- The staff member each support person works under
+            CREATE TABLE support_staff (
+                login       VARCHAR(50) PRIMARY KEY,
+                staff_login VARCHAR(50) NOT NULL
+            );
+
+            -- The support person a lead was given to. Counts only while that person works under the lead's responsible person.
+            CREATE TABLE lead_support (
+                lead_id     BIGINT PRIMARY KEY REFERENCES lead (id) ON DELETE CASCADE,
+                login       VARCHAR(50) NOT NULL,
+                assigned_by VARCHAR(50),
+                assigned_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+            );
+            CREATE INDEX idx_lead_support_login ON lead_support (login);
+
+            -- Who set a lead reminder that belongs to someone else (an admin sets it, the responsible person owns it)
+            CREATE TABLE lead_reminder_setter (
+                event_id UUID PRIMARY KEY REFERENCES crm_events_reminders (id) ON DELETE CASCADE,
+                login    VARCHAR(50) NOT NULL
+            );
+        </sql>
+        <rollback>
+            <sql>
+                DROP TABLE lead_reminder_setter;
+                DROP TABLE lead_support;
+                DROP TABLE support_staff;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

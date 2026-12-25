@@ -53,6 +53,8 @@ class LeadAudienceServiceTest {
                 user("ravi", true, AuthoritiesConstants.WORK_VISA),
                 user("meena", true, AuthoritiesConstants.WORK_VISA, AuthoritiesConstants.MPT),
                 user("asha", true, AuthoritiesConstants.LLB),
+                // Support staff are told only when a lead is given to them, not about new leads
+                user("sam", true, AuthoritiesConstants.SUPPORT_STAFF),
                 user("left", false, AuthoritiesConstants.WORK_VISA)
             )
         );

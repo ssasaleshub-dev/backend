@@ -5,6 +5,7 @@ import com.salescrm.repository.UserRepository;
 import com.salescrm.service.CrmEmailService;
 import com.salescrm.service.CrmEventService;
 import com.salescrm.service.FirebasePushNotificationService;
+import com.salescrm.security.LeadAccessScope;
 import com.salescrm.service.LeadAccessService;
 import com.salescrm.service.LeadActivityService;
 import com.salescrm.service.dto.LeadActivityDTO;
@@ -75,6 +76,54 @@ public class EventResource {
         this(crmEventService, leadActivityService, firebasePushNotificationService, leadAccessService, null, null, null);
     }
 
+    @Autowired(required = false)
+    private com.salescrm.service.SupportStaffService supportStaffService;
+
+    /**
+     * The owner's reminders, plus those of the leads they share with a support person (or, for a support person, of the
+     * leads given to them). A support person no longer sees reminders of a lead that was taken back.
+     */
+    private Mono<List<CrmEvent>> withShared(String owner, LeadAccessScope scope, List<CrmEvent> own) {
+        if (supportStaffService == null) {
+            return Mono.just(own);
+        }
+        boolean supportSelf = scope.isSupport() && owner.equalsIgnoreCase(scope.getLogin());
+        Mono<java.util.Set<Long>> shared = supportSelf ? Mono.just(scope.getSupportLeads()) : supportStaffService.sharedLeads(owner);
+        return shared.flatMap(leads -> {
+            List<CrmEvent> mine = supportSelf
+                ? own.stream().filter(e -> e.getCandidateId() == null || leads.contains(e.getCandidateId())).toList()
+                : own;
+            if (leads.isEmpty()) {
+                return Mono.just(mine);
+            }
+            return crmEventService
+                .getEventsOfLeads(leads)
+                .collectList()
+                .map(others -> {
+                    Map<UUID, CrmEvent> all = new java.util.LinkedHashMap<>();
+                    mine.forEach(e -> all.put(e.getId(), e));
+                    others.forEach(e -> all.putIfAbsent(e.getId(), e));
+                    return all.values().stream().sorted(BY_TIME).toList();
+                });
+        });
+    }
+
+    private static final java.util.Comparator<CrmEvent> BY_TIME = java.util.Comparator
+        .comparing(CrmEvent::getEventDate, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+        .thenComparing(CrmEvent::getEventTime, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+
+    /** Who set a lead reminder that belongs to someone else, so that an admin gets it too. */
+    private Mono<CrmEvent> noteSetter(CrmEvent saved) {
+        if (supportStaffService == null || saved.getCandidateId() == null) {
+            return Mono.just(saved);
+        }
+        return leadAccessService
+            .currentScope()
+            .filter(scope -> scope.isAdmin() && !scope.getLogin().equalsIgnoreCase(saved.getUserId()))
+            .flatMap(scope -> supportStaffService.saveSetter(saved.getId(), scope.getLogin()))
+            .thenReturn(saved);
+    }
+
     /**
      * A reminder is accessible to admins, to its owner, and (when it belongs to a candidate)
      * to anyone who has access to that candidate lead.
@@ -83,6 +132,9 @@ public class EventResource {
         return leadAccessService.currentScope().flatMap(scope -> {
             if (scope.isAdmin()) {
                 return Mono.<Void>empty();
+            }
+            if (scope.isSupport() && event.getCandidateId() != null) {
+                return leadAccessService.checkLeadAccess(event.getCandidateId());
             }
             if (event.getUserId() != null && !scope.getLogin().isEmpty() && event.getUserId().equalsIgnoreCase(scope.getLogin())) {
                 return Mono.<Void>empty();
@@ -136,7 +188,7 @@ public class EventResource {
             if (owner.isEmpty()) {
                 return Mono.just(List.<CrmEvent>of());
             }
-            return crmEventService.getEvents(owner, null).collectList();
+            return crmEventService.getEvents(owner, null).collectList().flatMap(own -> withShared(owner, scope, own));
         }).map(ResponseEntity::ok);
     }
 
@@ -204,6 +256,7 @@ public class EventResource {
 
             return meetEnhancer.flatMap(ev -> crmEventService
                 .createEvent(ev)
+                .flatMap(this::noteSetter)
                 .map(result -> {
                     try {
                         if (leadActivityService != null && result.getCandidateId() != null) {

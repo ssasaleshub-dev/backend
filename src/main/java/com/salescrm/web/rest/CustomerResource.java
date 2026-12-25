@@ -57,8 +57,10 @@ public class CustomerResource {
      * Which contacts a non-admin may see: those linked to a lead they can access, plus contacts with
      * no lead at all (e.g. added by hand). Contacts that only belong to other desks' leads are hidden.
      */
-    private record ContactScope(boolean admin, java.util.Set<Long> allowed, java.util.Set<Long> withLeads) {
+    private record ContactScope(boolean admin, boolean support, java.util.Set<Long> allowed, java.util.Set<Long> withLeads) {
         boolean canSee(Long customerId) {
+            // Support staff: only the contacts of the leads given to them
+            if (support) return customerId != null && allowed.contains(customerId);
             return admin || customerId == null || allowed.contains(customerId) || !withLeads.contains(customerId);
         }
     }
@@ -66,7 +68,7 @@ public class CustomerResource {
     private Mono<ContactScope> contactScope() {
         return leadAccessService.currentScope().flatMap(scope -> {
             if (scope.isAdmin()) {
-                return Mono.just(new ContactScope(true, java.util.Set.of(), java.util.Set.of()));
+                return Mono.just(new ContactScope(true, false, java.util.Set.of(), java.util.Set.of()));
             }
             return Mono.zip(
                 leadRepository.findAll().collectList(),
@@ -78,11 +80,15 @@ public class CustomerResource {
                     if (lead.getCustomerId() == null) continue;
                     withLeads.add(lead.getCustomerId());
                     com.salescrm.domain.LeadPreference pref = t.getT2().get(lead.getId());
-                    if (pref != null && scope.canAccess(pref.getVisaType(), pref.getAssignedTo())) {
+                    if (
+                        scope.isSupport()
+                            ? scope.getSupportLeads().contains(lead.getId())
+                            : pref != null && scope.canAccess(pref.getVisaType(), pref.getAssignedTo())
+                    ) {
                         allowed.add(lead.getCustomerId());
                     }
                 }
-                return new ContactScope(false, allowed, withLeads);
+                return new ContactScope(false, scope.isSupport(), allowed, withLeads);
             });
         });
     }
@@ -122,8 +128,9 @@ public class CustomerResource {
         if (customerDTO.getId() != null) {
             throw new BadRequestAlertException("A new customer cannot already have an ID", ENTITY_NAME, "idexists");
         }
-        return customerService
-            .save(customerDTO)
+        return leadAccessService
+            .checkCanAddLeads()
+            .then(Mono.defer(() -> customerService.save(customerDTO)))
             .map(result -> {
                 try {
                     return ResponseEntity.created(new URI("/api/customers/" + result.getId()))
@@ -308,6 +315,8 @@ public class CustomerResource {
             .flatMap(scope ->
                 scope.isAdmin()
                     ? Mono.<Void>empty()
+                    : scope.isSupport()
+                    ? Mono.<Void>error(new org.springframework.security.access.AccessDeniedException("Support staff cannot delete contacts"))
                     : leadRepository
                         .findByCustomer(id)
                         .hasElements()

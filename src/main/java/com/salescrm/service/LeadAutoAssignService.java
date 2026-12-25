@@ -199,6 +199,8 @@ public class LeadAutoAssignService {
             .filter(User::isActivated)
             .map(u -> new Staff(u.getLogin(), u.getAuthorities().stream().map(Authority::getName).collect(Collectors.toSet())))
             .filter(s -> !s.roles().contains(AuthoritiesConstants.ADMIN) && !s.roles().contains(AuthoritiesConstants.SUPER_ADMIN))
+            // Support staff get leads only from their staff member or an admin
+            .filter(s -> !s.roles().contains(AuthoritiesConstants.SUPPORT_STAFF))
             .collectList()
             .zipWith(programPeople(), (staff, people) -> new StaffList(Instant.now(), staff, people))
             .doOnNext(list -> staffList = list);

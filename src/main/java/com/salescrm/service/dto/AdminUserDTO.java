@@ -58,6 +58,10 @@ public class AdminUserDTO implements Serializable {
 
     private Set<String> authorities;
 
+    /** Support staff only: login of the staff member they work under. */
+    @Size(max = 50)
+    private String staffLogin;
+
     public AdminUserDTO() {
         // Empty constructor needed for Jackson.
     }
@@ -76,6 +80,14 @@ public class AdminUserDTO implements Serializable {
         this.lastModifiedBy = user.getLastModifiedBy();
         this.lastModifiedDate = user.getLastModifiedDate();
         this.authorities = user.getAuthorities().stream().map(Authority::getName).collect(Collectors.toSet());
+    }
+
+    public String getStaffLogin() {
+        return staffLogin;
+    }
+
+    public void setStaffLogin(String staffLogin) {
+        this.staffLogin = staffLogin;
     }
 
     public Long getId() {

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -134,7 +135,11 @@ public class UserResource {
                 if (Boolean.TRUE.equals(emailExists)) {
                     return Mono.error(new EmailAlreadyUsedException());
                 }
-                return requireSuperAdminIf(isSuperAdmin(userDTO.getAuthorities())).then(Mono.defer(() -> userService.createUser(userDTO)));
+                boolean support = isSupport(userDTO.getAuthorities());
+                return requireSuperAdminIf(isSuperAdmin(userDTO.getAuthorities()) || support)
+                    .then(support ? checkSupport(userDTO, null) : Mono.empty())
+                    .then(Mono.defer(() -> userService.createUser(userDTO)))
+                    .flatMap(user -> support ? supportStaffService.saveStaffOf(user.getLogin(), userDTO.getStaffLogin()).thenReturn(user) : Mono.just(user));
             })
             .doOnSuccess(mailService::sendCreationEmail)
             .map(user -> {
@@ -186,7 +191,13 @@ public class UserResource {
                     .flatMap(current -> userService.getUserWithAuthoritiesByLogin(current.getLogin()))
                     .flatMap(current -> {
                         boolean targetIsSuper = isSuperAdmin(new AdminUserDTO(current).getAuthorities());
-                        boolean needed = targetIsSuper || isSuperAdmin(userDTO.getAuthorities());
+                        boolean wasSupport = isSupport(new AdminUserDTO(current).getAuthorities());
+                        boolean support = isSupport(userDTO.getAuthorities());
+                        String oldLogin = current.getLogin();
+                        boolean needed = targetIsSuper || isSuperAdmin(userDTO.getAuthorities()) || wasSupport || support;
+                        if (targetIsSuper && support) {
+                            return Mono.error(supportProblem("A super admin cannot be support staff"));
+                        }
                         if (targetIsSuper) {
                             // The Users screen sends a single role, which must not silently drop this one
                             Set<String> authorities = new HashSet<>(userDTO.getAuthorities());
@@ -195,7 +206,9 @@ public class UserResource {
                         }
                         boolean wasAdmin = new AdminUserDTO(current).getAuthorities().contains(AuthoritiesConstants.ADMIN);
                         return requireSuperAdminIf(needed)
+                            .then(support ? checkSupport(userDTO, oldLogin) : Mono.empty())
                             .then(Mono.defer(() -> userService.updateUser(userDTO)))
+                            .flatMap(saved -> updateSupport(oldLogin, wasSupport, support, userDTO.getStaffLogin(), saved))
                             .flatMap(saved ->
                                 !wasAdmin && userDTO.getAuthorities().contains(AuthoritiesConstants.ADMIN)
                                     ? handOverLeads(saved.getLogin(), false).thenReturn(saved)
@@ -219,6 +232,56 @@ public class UserResource {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.salescrm.service.LeadAutoAssignService leadAutoAssignService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.SupportStaffService supportStaffService;
+
+    private static boolean isSupport(Set<String> authorities) {
+        return authorities != null && authorities.contains(AuthoritiesConstants.SUPPORT_STAFF);
+    }
+
+    private static ResponseStatusException supportProblem(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    /** Support staff hold only that role and work under one staff member. */
+    private Mono<Void> checkSupport(AdminUserDTO dto, String currentLogin) {
+        dto.setAuthorities(new HashSet<>(Set.of(AuthoritiesConstants.SUPPORT_STAFF)));
+        String staff = dto.getStaffLogin() == null ? "" : dto.getStaffLogin().trim();
+        if (staff.isEmpty() || staff.equalsIgnoreCase(dto.getLogin()) || staff.equalsIgnoreCase(currentLogin)) {
+            return Mono.error(supportProblem("Pick the staff member this support staff works under"));
+        }
+        return supportStaffService
+            .canHaveSupport(staff)
+            .flatMap(ok -> ok ? Mono.<Void>empty() : Mono.<Void>error(supportProblem("Support staff must work under an active staff member")))
+            .then(currentLogin == null ? Mono.just(false) : supportStaffService.hasSupport(currentLogin))
+            .flatMap(has -> has ? Mono.<Void>error(supportProblem("This user has support staff. Move them to another staff member first")) : Mono.<Void>empty());
+    }
+
+    private Mono<AdminUserDTO> updateSupport(String oldLogin, boolean was, boolean is, String staffLogin, AdminUserDTO saved) {
+        if (supportStaffService == null) {
+            return Mono.just(saved);
+        }
+        Mono<Void> links = supportStaffService.rename(oldLogin, saved.getLogin());
+        if (is) {
+            saved.setStaffLogin(staffLogin);
+            links = links.then(supportStaffService.saveStaffOf(saved.getLogin(), staffLogin));
+            // They can no longer be the responsible person of a lead
+            if (!was) links = links.then(handOverLeads(oldLogin, true)).then();
+        } else if (was) {
+            links = links.then(supportStaffService.forgetSupport(saved.getLogin()));
+        }
+        return links.thenReturn(saved);
+    }
+
+    private Mono<Map<String, String>> staffOfSupport() {
+        return supportStaffService == null ? Mono.just(Map.of()) : supportStaffService.staffOfSupport().onErrorReturn(Map.of());
+    }
+
+    private static AdminUserDTO withStaff(AdminUserDTO user, Map<String, String> staffOf) {
+        if (isSupport(user.getAuthorities())) user.setStaffLogin(staffOf.get(user.getLogin().toLowerCase()));
+        return user;
+    }
 
     /** Runs after the user is saved or deleted, so a problem with the leads never undoes that. */
     private Mono<Long> handOverLeads(String login, boolean deleted) {
@@ -252,7 +315,7 @@ public class UserResource {
                     page
                 )
             )
-            .map(headers -> ResponseEntity.ok().headers(headers).body(userService.getAllManagedUsers(pageable)));
+            .map(headers -> ResponseEntity.ok().headers(headers).body(staffOfSupport().flatMapMany(staffOf -> userService.getAllManagedUsers(pageable).map(u -> withStaff(u, staffOf)))));
     }
 
     private static boolean isSuperAdmin(Set<String> authorities) {
@@ -286,6 +349,7 @@ public class UserResource {
         return userService
             .getUserWithAuthoritiesByLogin(login)
             .map(AdminUserDTO::new)
+            .flatMap(user -> staffOfSupport().map(staffOf -> withStaff(user, staffOf)))
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)));
     }
 
@@ -301,8 +365,21 @@ public class UserResource {
         LOG.debug("REST request to delete User: {}", login);
         return userService
             .getUserWithAuthoritiesByLogin(login)
-            .flatMap(target -> requireSuperAdminIf(isSuperAdmin(new AdminUserDTO(target).getAuthorities())))
+            .flatMap(target -> {
+                Set<String> roles = new AdminUserDTO(target).getAuthorities();
+                return requireSuperAdminIf(isSuperAdmin(roles) || isSupport(roles));
+            })
             .then(Mono.defer(() -> userService.deleteUser(login)))
+            .then(
+                Mono.defer(() ->
+                    supportStaffService == null
+                        ? Mono.<Void>empty()
+                        : supportStaffService.forgetUser(login).onErrorResume(e -> {
+                            LOG.warn("Support staff links of {} were not removed: {}", login, e.getMessage());
+                            return Mono.empty();
+                        })
+                )
+            )
             .then(Mono.defer(() -> handOverLeads(login, true)))
             .then(
                 Mono.just(

@@ -24,6 +24,9 @@ public final class AuthoritiesConstants {
 
     public static final String MPT = "ROLE_MPT";
 
+    /** Works under one staff member and sees only the leads given to them; held alone, without any program role. */
+    public static final String SUPPORT_STAFF = "ROLE_SUPPORT_STAFF";
+
     public static final String USER = "ROLE_USER";
 
     public static final String ANONYMOUS = "ROLE_ANONYMOUS";

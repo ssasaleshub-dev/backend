@@ -42,6 +42,12 @@ public class CrmEventServiceImpl implements CrmEventService {
 
     @Override
     @Transactional(readOnly = true)
+    public Flux<CrmEvent> getEventsOfLeads(java.util.Collection<Long> leadIds) {
+        return leadIds.isEmpty() ? Flux.empty() : crmEventRepository.findAllByCandidateIdIn(leadIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Mono<CrmEvent> getEventById(UUID id) {
         LOG.debug("Request to get CrmEvent : {}", id);
         return crmEventRepository.findById(id).map(CrmEvent::setIsPersisted);

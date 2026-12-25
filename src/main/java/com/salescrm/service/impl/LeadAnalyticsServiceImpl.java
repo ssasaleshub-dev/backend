@@ -56,6 +56,9 @@ public class LeadAnalyticsServiceImpl implements LeadAnalyticsService {
         UNION ALL SELECT 'budget', budget_range, COUNT(*) FROM visible WHERE budget_range IS NOT NULL GROUP BY budget_range
         """;
 
+    /** Support staff: only the leads given to them. */
+    private static final String SUPPORT_LIMIT = "WHERE l.id = ANY(:leads)";
+
     private static final String CREATED_LIMIT = "WHERE COALESCE(l.created_time, l.created_at) >= :cutoff";
 
     private final DatabaseClient db;
@@ -86,7 +89,11 @@ public class LeadAnalyticsServiceImpl implements LeadAnalyticsService {
                     .map((row, meta) -> new Group(row.get("visa", String.class), row.get("assignee", String.class)))
                     .all()
                     // LeadAccessScope stays the only place that decides who sees what
-                    .filter(g -> scope.isVisible(g.visa(), g.assignee(), visaTypeFilter))
+                    .filter(g ->
+                        scope.isSupport()
+                            ? !scope.getSupportLeads().isEmpty() && LeadAccessScope.matchesFilter(g.visa(), visaTypeFilter)
+                            : scope.isVisible(g.visa(), g.assignee(), visaTypeFilter)
+                    )
                     .collectList()
                     .flatMap(groups -> groups.isEmpty() ? Mono.just(List.<Count>of()) : count(scope, groups))
             )
@@ -96,9 +103,12 @@ public class LeadAnalyticsServiceImpl implements LeadAnalyticsService {
     private Mono<List<Count>> count(LeadAccessScope scope, List<Group> groups) {
         boolean limited = scope.getCreatedCutoff() != null;
         DatabaseClient.GenericExecuteSpec query = db
-            .sql(COUNTS_SQL.formatted(limited ? CREATED_LIMIT : ""))
+            .sql(COUNTS_SQL.formatted(scope.isSupport() ? SUPPORT_LIMIT : limited ? CREATED_LIMIT : ""))
             .bind("visas", groups.stream().map(Group::visa).toArray(String[]::new))
             .bind("assignees", groups.stream().map(Group::assignee).toArray(String[]::new));
+        if (scope.isSupport()) {
+            query = query.bind("leads", scope.getSupportLeads().toArray(Long[]::new));
+        }
         if (limited) {
             query = query.bind("cutoff", LocalDateTime.ofInstant(scope.getCreatedCutoff(), ZoneOffset.UTC));
         }
