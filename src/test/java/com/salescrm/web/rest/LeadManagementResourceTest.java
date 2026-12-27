@@ -34,6 +34,32 @@ class LeadManagementResourceTest {
         leadManagementResource = new LeadManagementResource(leadDetailedService);
     }
 
+    private static LeadDetailedDTO contact(Long id, String phone, String email) {
+        LeadDetailedDTO lead = new LeadDetailedDTO();
+        lead.setId(id);
+        lead.setPhoneNumber(phone);
+        lead.setEmail(email);
+        return lead;
+    }
+
+    @Test
+    void duplicatesShareThePhoneOrTheEmail() {
+        when(leadDetailedService.findDetailedById(1L)).thenReturn(Mono.just(contact(1L, "+91 98765 43210", "A@mail.com")));
+        when(leadDetailedService.findAllDetailed(null)).thenReturn(
+            reactor.core.publisher.Flux.just(
+                contact(1L, "+91 98765 43210", "A@mail.com"),
+                contact(2L, "9876543210", null),
+                contact(3L, "9000000000", "a@mail.com "),
+                contact(4L, "9000000001", ""),
+                contact(5L, null, null)
+            )
+        );
+        assertThat(leadManagementResource.getDuplicates("1").block().getBody()).extracting(LeadDetailedDTO::getId).containsExactly(2L, 3L);
+
+        when(leadDetailedService.findDetailedById(9L)).thenReturn(Mono.empty()); // not allowed or not there
+        assertThat(leadManagementResource.getDuplicates("9").block().getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
     @Test
     void personalDetailsAreCheckedAndShown() {
         com.salescrm.service.dto.LeadPersonalDTO good = new com.salescrm.service.dto.LeadPersonalDTO("Mrs", "4 Main Road", "Salem");

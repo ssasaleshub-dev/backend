@@ -70,10 +70,11 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             );
     }
 
-    private static final java.util.Comparator<LeadDetailedDTO> NEWEST_FIRST = java.util.Comparator.comparing(
-        LeadDetailedDTO::getCreatedTime,
-        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())
-    );
+    /** The same order every time, so pages read one after another never repeat or miss a lead. */
+    static final java.util.Comparator<LeadDetailedDTO> NEWEST_FIRST = java.util.Comparator.comparing(
+        LeadDetailedServiceImpl::createdOf,
+        java.util.Comparator.nullsLast(java.util.Comparator.<Instant>reverseOrder())
+    ).thenComparing(LeadDetailedDTO::getId, java.util.Comparator.nullsLast(java.util.Comparator.<Long>reverseOrder()));
 
     @Override
     public Flux<LeadDetailedDTO> findAllForBackup() {

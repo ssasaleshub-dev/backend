@@ -73,6 +73,42 @@ public class LeadManagementResource {
     }
 
     /**
+     * {@code GET /api/leads/detailed/:id/duplicates} : other leads with the same phone or email, among those the user may see.
+     * The phone app asks for these instead of downloading every lead.
+     */
+    @GetMapping("/detailed/{id}/duplicates")
+    public Mono<ResponseEntity<List<LeadDetailedDTO>>> getDuplicates(@PathVariable String id) {
+        Long leadId = com.salescrm.service.util.LeadIdCrypto.decrypt(id);
+        if (leadId == null) {
+            return Mono.just(ResponseEntity.notFound().build());
+        }
+        return leadDetailedService
+            .findDetailedById(leadId)
+            .flatMap(lead ->
+                leadDetailedService.findAllDetailed(null).filter(other -> !leadId.equals(other.getId()) && samePerson(lead, other)).collectList()
+            )
+            .map(ResponseEntity::ok)
+            .defaultIfEmpty(ResponseEntity.notFound().build());
+    }
+
+    /** Same rule as the lead page: the last 10 digits of the phone, or the same email. */
+    private static boolean samePerson(LeadDetailedDTO a, LeadDetailedDTO b) {
+        String phoneA = digits(a.getPhoneNumber());
+        String phoneB = digits(b.getPhoneNumber());
+        boolean samePhone = phoneA.length() >= 7 && phoneB.length() >= 7 && (phoneB.endsWith(last10(phoneA)) || phoneA.endsWith(last10(phoneB)));
+        String email = a.getEmail() == null ? "" : a.getEmail().trim();
+        return samePhone || (!email.isEmpty() && b.getEmail() != null && email.equalsIgnoreCase(b.getEmail().trim()));
+    }
+
+    private static String digits(String phone) {
+        return phone == null ? "" : phone.replaceAll("\\D", "");
+    }
+
+    private static String last10(String digits) {
+        return digits.substring(Math.max(0, digits.length() - 10));
+    }
+
+    /**
      * {@code PATCH /api/leads/:id/status} : Update the status and notes of a lead.
      *
      * @param id lead ID
