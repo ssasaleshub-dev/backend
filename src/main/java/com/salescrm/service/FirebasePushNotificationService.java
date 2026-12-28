@@ -96,7 +96,11 @@ public class FirebasePushNotificationService {
     }
 
     public void sendPushNotificationToAll(String title, String body, Map<String, String> data) {
-        send(allDevices(), "all users", title, body, data);
+        // These are about new leads, which are not for the marketing team
+        Flux<UserDeviceToken> devices = marketingTeamService == null
+            ? allDevices()
+            : allDevices().filterWhen(d -> marketingTeamService.isMarketing(d.getUserId()).map(marketing -> !marketing));
+        send(devices, "all users", title, body, data);
     }
 
     public void sendChatPushNotification(String recipientId, String recipientLogin, String title, String body, Map<String, String> data) {
@@ -111,11 +115,7 @@ public class FirebasePushNotificationService {
     }
 
     private void send(Flux<UserDeviceToken> devices, String intendedFor, String title, String body, Map<String, String> data) {
-        // Alerts are about leads, chat and attendance, which the marketing team does not see
-        Flux<UserDeviceToken> allowed = marketingTeamService == null
-            ? devices
-            : devices.filterWhen(d -> marketingTeamService.isMarketing(d.getUserId()).map(marketing -> !marketing));
-        allowed
+        devices
             .collectList()
             // Firebase's send call blocks, so keep it off the database and web threads
             .publishOn(Schedulers.boundedElastic())

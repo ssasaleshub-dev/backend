@@ -46,14 +46,14 @@ class LeadFollowUpResourceTest {
     }
 
     @Test
-    void onlyAdminsGetTheFollowUpsOfAllLeadsAndNeverTheDatabaseId() {
+    void onlyThoseWhoSeeAllLeadsGetAllFollowUpsAndNeverTheDatabaseId() {
         var list = List.of(new LeadFollowUpDTO(1, null, null, "Will join in May", false));
         when(service.findAll()).thenReturn(Mono.just(Map.of(958L, list)));
-        when(access.requireAdmin()).thenReturn(Mono.error(new AccessDeniedException("no")));
+        when(access.requireSeesAllLeads()).thenReturn(Mono.error(new AccessDeniedException("no")));
         assertThatThrownBy(() -> resource.getAll().block()).isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(service);
 
-        when(access.requireAdmin()).thenReturn(Mono.empty());
+        when(access.requireSeesAllLeads()).thenReturn(Mono.empty());
         assertThat(resource.getAll().block()).isEqualTo(Map.of(LeadIdCrypto.encrypt(958L), list)).doesNotContainKey("958");
     }
 

@@ -4,7 +4,9 @@ import static org.springframework.security.web.server.util.matcher.ServerWebExch
 
 import com.salescrm.security.SecurityUtils;
 import com.salescrm.service.MarketingTeamService;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.web.server.util.matcher.OrServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -12,12 +14,13 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
 /**
- * The marketing team reaches only the addresses listed here. For now that is their own account and settings; when they
- * get a page, the addresses that page needs are added. Nobody else is affected.
+ * The marketing team reaches only the addresses listed here, which are those of their pages: Leads, Board, Campaigns and
+ * Weekly Report (to look at, never to change), Calendar, Team Chat and My Profile. When they get another page, the
+ * addresses it needs are added. Nobody else is affected.
  */
 class MarketingAccessFilter implements WebFilter {
 
-    private static final ServerWebExchangeMatcher OPEN = pathMatchers(
+    private static final ServerWebExchangeMatcher OWN = pathMatchers(
         "/api/authenticate",
         "/api/account",
         "/api/account/**",
@@ -26,8 +29,38 @@ class MarketingAccessFilter implements WebFilter {
         "/api/user-activity",
         "/api/user-activity/**",
         "/api/notifications/fcm-token",
-        "/api/notifications/fcm-token/**"
+        "/api/notifications/fcm-token/**",
+        "/api/notifications/test-push",
+        // Calendar: only their own reminders
+        "/api/events",
+        "/api/events/**",
+        // Team Chat, and photos and files
+        "/api/messages",
+        "/api/messages/**",
+        "/api/files/upload",
+        // My Profile: own attendance and reminder tone
+        "/api/attendance/today",
+        "/api/attendance/my-history",
+        "/api/attendance/check-in",
+        "/api/attendance/check-out",
+        "/api/attendance/verification",
+        "/api/attendance/verification/**",
+        "/api/attendance/biometric/enroll",
+        "/api/attendance/biometric/user/*",
+        "/api/reminder-tones/preference"
     );
+
+    private static final ServerWebExchangeMatcher READ = pathMatchers(
+        HttpMethod.GET,
+        "/api/leads/detailed",
+        "/api/leads/follow-ups",
+        "/api/lead-people",
+        "/api/support-staff",
+        "/api/users",
+        "/api/reminder-tones"
+    );
+
+    private static final ServerWebExchangeMatcher OPEN = new OrServerWebExchangeMatcher(OWN, READ);
 
     private final MarketingTeamService marketingTeam;
 

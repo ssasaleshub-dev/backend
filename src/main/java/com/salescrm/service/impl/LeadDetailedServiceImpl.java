@@ -65,7 +65,11 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         return getAccessScope()
             .flatMapMany(scope -> loadLookups().flatMapMany(lk -> leadRepository.findAll()
                 .map(lead -> lk.build(lead))
-                .filter(lead -> scope.isVisible(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead)))
+                .filter(lead ->
+                    scope.seesAllLeads()
+                        ? LeadAccessScope.matchesFilter(lead.getVisaType(), visaTypeFilter)
+                        : scope.isVisible(lead.getId(), lead.getVisaType(), lead.getAssignedTo(), visaTypeFilter, createdOf(lead))
+                )
                 .sort(NEWEST_FIRST))
             );
     }

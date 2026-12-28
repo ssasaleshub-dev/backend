@@ -64,6 +64,11 @@ public class LeadSupportService {
         });
     }
 
+    /** Who is on the leads, for those who may look at all of them. */
+    public Mono<List<SupportStaffService.LeadPerson>> peopleOnLeads() {
+        return access.requireSeesAllLeads().then(Mono.defer(() -> support.peopleOnLeads().collectList()));
+    }
+
     /** @param login the support person; blank takes the leads back */
     public Mono<Result> assign(Collection<Long> leadIds, String login) {
         String to = SupportStaffService.clean(login);

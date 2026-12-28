@@ -12,7 +12,7 @@ import java.util.Set;
  *       several), plus any lead assigned to them personally.</li>
  *   <li>A lead with no category is admin-only until it is assigned or given one.</li>
  *   <li>Support staff: only the leads given to them, whatever the category, assignee or date.</li>
- *   <li>Marketing team: no leads.</li>
+ *   <li>Marketing team: may look at the list of all leads ({@link #seesAllLeads()}), but opens and changes none.</li>
  *   <li>Not signed in: no leads.</li>
  * </ul>
  */
@@ -57,6 +57,11 @@ public final class LeadAccessScope {
 
     public boolean isSupport() {
         return support;
+    }
+
+    /** For lists that are only looked at. Whether a lead may be opened or changed is up to {@code canAccess}. */
+    public boolean seesAllLeads() {
+        return admin || marketing;
     }
 
     public Set<Long> getSupportLeads() {

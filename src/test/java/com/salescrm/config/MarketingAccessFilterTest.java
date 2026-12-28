@@ -9,6 +9,7 @@ import com.salescrm.service.MarketingTeamService;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.access.AccessDeniedException;
@@ -29,9 +30,13 @@ class MarketingAccessFilterTest {
 
     /** How many times the request went on to the server: 1, or 0 when it was refused. */
     private int passes(String login, String path) {
+        return passes(login, HttpMethod.GET, path);
+    }
+
+    private int passes(String login, HttpMethod method, String path) {
         AtomicInteger passed = new AtomicInteger();
         WebFilterChain chain = exchange -> Mono.fromRunnable(passed::incrementAndGet);
-        Mono<Void> run = filter.filter(MockServerWebExchange.from(MockServerHttpRequest.get(path)), chain);
+        Mono<Void> run = filter.filter(MockServerWebExchange.from(MockServerHttpRequest.method(method, path)), chain);
         if (login != null) {
             run = run.contextWrite(ReactiveSecurityContextHolder.withAuthentication(new TestingAuthenticationToken(login, "x", "ROLE_USER")));
         }
@@ -45,24 +50,53 @@ class MarketingAccessFilterTest {
     }
 
     @Test
-    void theMarketingTeamReachesOnlyItsOwnAccount() {
+    void theMarketingTeamReachesOnlyItsPages() {
         for (String path : new String[] {
-            "/api/leads/detailed",
+            "/api/leads/detailed/5",
+            "/api/leads/detailed/5/duplicates",
+            "/api/leads/5/follow-ups",
+            "/api/leads/5/call-logs",
+            "/api/leads/analytics",
             "/api/leads",
             "/api/customers/5",
             "/api/campaigns",
-            "/api/events",
-            "/api/messages",
-            "/api/users",
+            "/api/admin/users",
+            "/api/attendance/admin/all",
+            "/api/attendance/biometric/pending",
             "/api/notifications",
             "/api/accounts",
             "/services/anything",
         }) {
             assertThat(passes("maya", path)).as(path).isZero();
         }
-        for (String path : new String[] { "/api/account", "/api/account/change-password", "/api/user-settings/appearance", "/api/user-activity" }) {
+        for (String path : new String[] {
+            "/api/account",
+            "/api/account/change-password",
+            "/api/user-settings/appearance",
+            "/api/user-activity",
+            "/api/leads/detailed",
+            "/api/leads/follow-ups",
+            "/api/lead-people",
+            "/api/users",
+            "/api/events",
+            "/api/messages/p2p/3",
+            "/api/attendance/today",
+            "/api/reminder-tones/preference",
+        }) {
             assertThat(passes("maya", path)).as(path).isEqualTo(1);
         }
+    }
+
+    @Test
+    void theMarketingTeamChangesNoLead() {
+        for (String path : new String[] { "/api/leads/5/status", "/api/leads/5/assign", "/api/leads/5", "/api/leads/support", "/api/leads/detailed" }) {
+            assertThat(passes("maya", HttpMethod.PATCH, path)).as(path).isZero();
+        }
+        assertThat(passes("maya", HttpMethod.POST, "/api/leads")).isZero();
+        assertThat(passes("maya", HttpMethod.POST, "/api/reminder-tones")).isZero();
+        assertThat(passes("maya", HttpMethod.PUT, "/api/leads/5/follow-ups")).isZero();
+        assertThat(passes("maya", HttpMethod.POST, "/api/messages")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.PATCH, "/api/events/5/toggle-complete")).isEqualTo(1);
     }
 
     @Test

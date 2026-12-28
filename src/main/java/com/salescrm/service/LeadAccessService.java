@@ -83,7 +83,13 @@ public class LeadAccessService {
             .flatMap(scope -> scope.isAdmin() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("Administrator access required")));
     }
 
-    /** Support staff are never a lead's responsible person; they get leads through the support field. The marketing team has no leads. */
+    /** Completes empty for those who may look at the list of all leads: admins and the marketing team. */
+    public Mono<Void> requireSeesAllLeads() {
+        return currentScope()
+            .flatMap(scope -> scope.seesAllLeads() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("You do not have access to all leads")));
+    }
+
+    /** Support staff are never a lead's responsible person; they get leads through the support field. The marketing team only looks at leads. */
     public Mono<Void> checkCanBeResponsible(String login) {
         if (supportStaffService == null || login == null || login.isBlank()) {
             return Mono.empty();

@@ -1,6 +1,7 @@
 package com.salescrm.web.rest;
 
 import com.salescrm.service.LeadSupportService;
+import com.salescrm.service.SupportStaffService.LeadPerson;
 import com.salescrm.service.SupportStaffService.SupportPerson;
 import com.salescrm.service.util.LeadIdCrypto;
 import java.util.LinkedHashSet;
@@ -35,6 +36,12 @@ public class LeadSupportResource {
     @GetMapping("/support-staff")
     public Mono<List<SupportPerson>> getSupportStaff() {
         return leadSupportService.choices();
+    }
+
+    /** {@code GET /api/lead-people} : names and photos of the people on the leads, for the marketing team's pages. */
+    @GetMapping("/lead-people")
+    public Mono<List<LeadPerson>> getLeadPeople() {
+        return leadSupportService.peopleOnLeads();
     }
 
     /** {@code PATCH /api/leads/support} : give the leads to a support person, or take them back. */

@@ -47,7 +47,7 @@ public class WebSocketAuthenticator {
         }
     }
 
-    /** Emits the socket's user, or completes empty when the token is missing or invalid, or the user is in the marketing team. */
+    /** Emits the socket's user, or completes empty when the token is missing or invalid, or a marketing user asks for anything but Team Chat. */
     public Mono<SocketUser> authenticate(WebSocketSession session) {
         String token = UriComponentsBuilder.fromUri(session.getHandshakeInfo().getUri())
             .build()
@@ -57,10 +57,11 @@ public class WebSocketAuthenticator {
             LOG.debug("[WebSocket] Rejecting connection without access_token");
             return Mono.empty();
         }
+        boolean chat = session.getHandshakeInfo().getUri().getPath().endsWith("/ws/chat");
         return jwtDecoder
             .decode(token)
             .map(this::toUser)
-            .filterWhen(user -> marketingTeamService == null ? Mono.just(true) : marketingTeamService.isMarketing(user.login()).map(yes -> !yes))
+            .filterWhen(user -> chat || marketingTeamService == null ? Mono.just(true) : marketingTeamService.isMarketing(user.login()).map(yes -> !yes))
             .onErrorResume(e -> {
                 LOG.debug("[WebSocket] Rejecting connection with invalid token: {}", e.getMessage());
                 return Mono.empty();

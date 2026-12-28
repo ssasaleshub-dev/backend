@@ -107,6 +107,30 @@ public class SupportStaffService {
             .all();
     }
 
+    /** Someone who is on a lead: responsible for it, or its support person. */
+    public record LeadPerson(String login, String firstName, String lastName, String imageUrl, boolean admin) {}
+
+    /** Names and photos for a list of leads, without anything else about the users. */
+    public Flux<LeadPerson> peopleOnLeads() {
+        return db
+            .sql(
+                "SELECT u.login, u.first_name, u.last_name, u.image_url," +
+                " EXISTS (SELECT 1 FROM jhi_user_authority a WHERE a.user_id = u.id AND a.authority_name = 'ROLE_ADMIN') AS admin" +
+                " FROM jhi_user u WHERE LOWER(u.login) IN" +
+                " (SELECT LOWER(TRIM(assigned_to)) FROM lead_preference UNION SELECT login FROM lead_support) ORDER BY u.first_name, u.login"
+            )
+            .map((row, meta) ->
+                new LeadPerson(
+                    row.get("login", String.class),
+                    row.get("first_name", String.class),
+                    row.get("last_name", String.class),
+                    row.get("image_url", String.class),
+                    Boolean.TRUE.equals(row.get("admin", Boolean.class))
+                )
+            )
+            .all();
+    }
+
     /** True when this login has the support role, active or not. */
     public Mono<Boolean> isSupport(String login) {
         return db

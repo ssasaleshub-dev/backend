@@ -27,11 +27,11 @@ public class LeadFollowUpResource {
         this.access = access;
     }
 
-    /** {@code GET /follow-ups} : for administrators, the follow-ups of all leads that have any, by lead token. */
+    /** {@code GET /follow-ups} : for administrators and the marketing team, the follow-ups of all leads that have any, by lead token. */
     @GetMapping("/follow-ups")
     public Mono<Map<String, List<LeadFollowUpDTO>>> getAll() {
         return access
-            .requireAdmin()
+            .requireSeesAllLeads()
             .then(Mono.defer(followUps::findAll))
             .map(byLead -> {
                 Map<String, List<LeadFollowUpDTO>> byToken = new LinkedHashMap<>();
