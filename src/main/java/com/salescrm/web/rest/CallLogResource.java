@@ -52,6 +52,33 @@ public class CallLogResource {
     }
 
     /**
+     * {@code POST /api/call-logs/match} : The newest lead with this phone number that the current user can see, if any.
+     * The phone app asks this before it saves a call it found on the phone, so private calls are never stored.
+     */
+    @PostMapping(value = "/call-logs/match", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<Map<String, Object>> matchPhone(@RequestBody Map<String, String> body) {
+        String phone = body != null ? body.get("phoneNumber") : null;
+        if (phone == null || phone.isBlank()) {
+            return Mono.just(Map.of("matched", false));
+        }
+        return callLogService
+            .findLeadsByPhone(phone)
+            .filterWhen(lead -> leadAccessService.canAccessLead(lead.leadId()))
+            .next()
+            .map(lead ->
+                Map.<String, Object>of(
+                    "matched",
+                    true,
+                    "leadId",
+                    LeadIdCrypto.encrypt(lead.leadId()),
+                    "leadName",
+                    lead.name() == null ? "" : lead.name()
+                )
+            )
+            .defaultIfEmpty(Map.of("matched", false));
+    }
+
+    /**
      * {@code POST /api/call-logs/{id}/recording} : Upload and attach an audio recording file to a call log.
      */
     @PostMapping(value = "/call-logs/{id}/recording", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)

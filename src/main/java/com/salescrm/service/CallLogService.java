@@ -18,6 +18,11 @@ public interface CallLogService {
 
     Mono<CallLogDTO> updateCallLog(Long callLogId, String status, String notes, String agentLogin, boolean isAdmin);
 
+    /** The leads with this phone number, newest first; empty when the number belongs to no lead. Saves nothing. */
+    Flux<PhoneLead> findLeadsByPhone(String phoneNumber);
+
+    record PhoneLead(Long leadId, String name) {}
+
     Flux<CallLogDTO> getCallLogsForLead(Long leadId);
 
     Flux<CallLogDTO> getCallLogsForAgent(String agentLogin);

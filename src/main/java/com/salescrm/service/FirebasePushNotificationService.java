@@ -32,6 +32,9 @@ public class FirebasePushNotificationService {
     @Autowired(required = false)
     private NotificationLogService notificationLogService;
 
+    @Autowired(required = false)
+    private MarketingTeamService marketingTeamService;
+
     // ─── Devices ─────────────────────────────────────────────────────────────
 
     public void registerDevice(String login, String token, String deviceType, String deviceId) {
@@ -108,7 +111,11 @@ public class FirebasePushNotificationService {
     }
 
     private void send(Flux<UserDeviceToken> devices, String intendedFor, String title, String body, Map<String, String> data) {
-        devices
+        // Alerts are about leads, chat and attendance, which the marketing team does not see
+        Flux<UserDeviceToken> allowed = marketingTeamService == null
+            ? devices
+            : devices.filterWhen(d -> marketingTeamService.isMarketing(d.getUserId()).map(marketing -> !marketing));
+        allowed
             .collectList()
             // Firebase's send call blocks, so keep it off the database and web threads
             .publishOn(Schedulers.boundedElastic())

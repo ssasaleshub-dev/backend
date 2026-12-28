@@ -1,12 +1,14 @@
 package com.salescrm.config.websocket;
 
 import com.salescrm.security.SecurityUtils;
+import com.salescrm.service.MarketingTeamService;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.stereotype.Component;
@@ -26,6 +28,9 @@ public class WebSocketAuthenticator {
 
     private final ReactiveJwtDecoder jwtDecoder;
 
+    @Autowired(required = false)
+    private MarketingTeamService marketingTeamService;
+
     public WebSocketAuthenticator(ReactiveJwtDecoder jwtDecoder) {
         this.jwtDecoder = jwtDecoder;
     }
@@ -42,7 +47,7 @@ public class WebSocketAuthenticator {
         }
     }
 
-    /** Emits the socket's user, or completes empty when the token is missing or invalid. */
+    /** Emits the socket's user, or completes empty when the token is missing or invalid, or the user is in the marketing team. */
     public Mono<SocketUser> authenticate(WebSocketSession session) {
         String token = UriComponentsBuilder.fromUri(session.getHandshakeInfo().getUri())
             .build()
@@ -55,6 +60,7 @@ public class WebSocketAuthenticator {
         return jwtDecoder
             .decode(token)
             .map(this::toUser)
+            .filterWhen(user -> marketingTeamService == null ? Mono.just(true) : marketingTeamService.isMarketing(user.login()).map(yes -> !yes))
             .onErrorResume(e -> {
                 LOG.debug("[WebSocket] Rejecting connection with invalid token: {}", e.getMessage());
                 return Mono.empty();

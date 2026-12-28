@@ -129,14 +129,14 @@ public class SupportStaffService {
             .collectMap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
-    /** True for an active staff member who can have support staff: not an admin and not support staff. */
+    /** True for an active staff member who can have support staff: not an admin, support staff or marketing. */
     public Mono<Boolean> canHaveSupport(String staffLogin) {
         return db
             .sql(
                 "SELECT 1 AS one FROM jhi_user u WHERE LOWER(u.login) = :login AND u.activated" +
                 " AND EXISTS (SELECT 1 FROM jhi_user_authority a WHERE a.user_id = u.id AND a.authority_name NOT IN ('ROLE_USER', 'ROLE_ANONYMOUS'))" +
                 " AND NOT EXISTS (SELECT 1 FROM jhi_user_authority a WHERE a.user_id = u.id" +
-                " AND a.authority_name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN', 'ROLE_SUPPORT_STAFF'))"
+                " AND a.authority_name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN', 'ROLE_SUPPORT_STAFF', 'ROLE_MARKETING'))"
             )
             .bind("login", clean(staffLogin))
             .map((row, meta) -> Boolean.TRUE)
@@ -267,14 +267,14 @@ public class SupportStaffService {
 
     /**
      * Who gets a lead reminder. Without a support person: its owner, as always. With one: the owner, the responsible
-     * person, the support person, and the admin who set it. A support person who no longer has the lead gets nothing.
+     * person, the support person, and the admin who set it. A support person who no longer has the lead gets nothing, and neither does someone who moved to marketing.
      */
     public Mono<List<String>> reminderPeople(UUID eventId, Long leadId, String owner) {
         return db
             .sql(
                 "SELECT p.assigned_to, x.login AS support, a.login AS admin," +
                 " EXISTS (SELECT 1 FROM jhi_user u JOIN jhi_user_authority r ON r.user_id = u.id" +
-                " WHERE LOWER(u.login) = :owner AND r.authority_name = 'ROLE_SUPPORT_STAFF') AS owner_support" +
+                " WHERE LOWER(u.login) = :owner AND r.authority_name IN ('ROLE_SUPPORT_STAFF', 'ROLE_MARKETING')) AS owner_support" +
                 " FROM lead l LEFT JOIN lead_preference p ON p.lead_id = l.id LEFT JOIN (" + GIVEN + ") x ON x.lead_id = l.id" +
                 " LEFT JOIN (SELECT m.login FROM lead_reminder_setter m JOIN jhi_user mu ON LOWER(mu.login) = m.login AND mu.activated" +
                 " JOIN jhi_user_authority ma ON ma.user_id = mu.id AND ma.authority_name = 'ROLE_ADMIN' WHERE m.event_id = :event) a ON TRUE" +

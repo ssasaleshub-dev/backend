@@ -86,6 +86,23 @@ class CallLogServiceImplTest {
     }
 
     @Test
+    void findLeadsByPhone_givesAllLeadsNewestFirst_andSavesNothing() {
+        when(customerRepository.findByPhoneNumber("+919876543210")).thenReturn(Mono.just(customer(55L, "+919876543210")));
+        when(leadRepository.findByCustomer(55L)).thenReturn(Flux.just(lead(101L, 55L), lead(205L, 55L)));
+
+        assertThat(callLogService.findLeadsByPhone("9876543210").map(l -> l.leadId()).collectList().block()).containsExactly(205L, 101L);
+        verify(callLogRepository, never()).save(any());
+    }
+
+    @Test
+    void findLeadsByPhone_otherNumber_isEmpty_andSavesNothing() {
+        when(customerRepository.findByPhoneNumber(any())).thenReturn(Mono.empty());
+
+        assertThat(callLogService.findLeadsByPhone("9000000000").collectList().block()).isEmpty();
+        verify(callLogRepository, never()).save(any());
+    }
+
+    @Test
     void syncCallLog_deduplicatesByDeviceCallId() {
         CallLog existing = callLog(777L, 101L, "+919876543210", "dev-dup", "perumal");
         when(callLogRepository.findFirstByAgentLoginAndDeviceCallId("perumal", "dev-dup")).thenReturn(Mono.just(existing));

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- When each person last used the CRM, and the Android app they use. Only a new table; a deleted user takes their row along. -->
+    <changeSet id="20261229000000-1" author="salescrm">
+        <sql>
+            CREATE TABLE user_activity (
+                user_id             BIGINT PRIMARY KEY REFERENCES jhi_user (id) ON DELETE CASCADE,
+                last_active_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                app_version         VARCHAR(20),
+                app_signed_in_until TIMESTAMP WITH TIME ZONE
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE user_activity;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

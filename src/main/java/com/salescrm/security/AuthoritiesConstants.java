@@ -27,6 +27,9 @@ public final class AuthoritiesConstants {
     /** Works under one staff member and sees only the leads given to them; held alone, without any program role. */
     public static final String SUPPORT_STAFF = "ROLE_SUPPORT_STAFF";
 
+    /** The digital marketing team: held alone, no leads; which addresses they reach is listed in MarketingAccessFilter. */
+    public static final String MARKETING = "ROLE_MARKETING";
+
     public static final String USER = "ROLE_USER";
 
     public static final String ANONYMOUS = "ROLE_ANONYMOUS";

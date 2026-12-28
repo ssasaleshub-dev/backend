@@ -1,9 +1,11 @@
 package com.salescrm.service.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.salescrm.config.Constants;
 import com.salescrm.domain.Authority;
 import com.salescrm.domain.User;
+import com.salescrm.service.UserActivityService;
 import jakarta.validation.constraints.*;
 import java.io.Serial;
 import java.io.Serializable;
@@ -62,6 +64,11 @@ public class AdminUserDTO implements Serializable {
     @Size(max = 50)
     private String staffLogin;
 
+    /** Only on the Users page: last use of the CRM and the Android app. */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UserActivityService.Activity activity;
+
     public AdminUserDTO() {
         // Empty constructor needed for Jackson.
     }
@@ -88,6 +95,14 @@ public class AdminUserDTO implements Serializable {
 
     public void setStaffLogin(String staffLogin) {
         this.staffLogin = staffLogin;
+    }
+
+    public UserActivityService.Activity getActivity() {
+        return activity;
+    }
+
+    public void setActivity(UserActivityService.Activity activity) {
+        this.activity = activity;
     }
 
     public Long getId() {

@@ -43,6 +43,9 @@ public class LeadAccessService {
     @Autowired(required = false)
     private SupportStaffService supportStaffService;
 
+    @Autowired(required = false)
+    private MarketingTeamService marketingTeamService;
+
     /** Roles are read from the database, so an admin's change applies at once and not at the next login. */
     private Mono<Set<String>> authoritiesOf(String login) {
         Mono<Set<String>> fromToken = SecurityUtils.getCurrentUserAuthorities();
@@ -80,17 +83,26 @@ public class LeadAccessService {
             .flatMap(scope -> scope.isAdmin() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("Administrator access required")));
     }
 
-    /** Support staff are never a lead's responsible person; they get leads through the support field. */
+    /** Support staff are never a lead's responsible person; they get leads through the support field. The marketing team has no leads. */
     public Mono<Void> checkCanBeResponsible(String login) {
         if (supportStaffService == null || login == null || login.isBlank()) {
             return Mono.empty();
         }
+        Mono<Void> notMarketing = marketingTeamService == null
+            ? Mono.empty()
+            : marketingTeamService
+                .isMarketing(login)
+                .flatMap(yes ->
+                    yes
+                        ? Mono.<Void>error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "The marketing team cannot be the responsible person"))
+                        : Mono.<Void>empty()
+                );
         return supportStaffService
             .isSupport(login)
             .flatMap(yes ->
                 yes
                     ? Mono.<Void>error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Support staff cannot be the responsible person"))
-                    : Mono.<Void>empty()
+                    : notMarketing
             );
     }
 

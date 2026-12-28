@@ -12,6 +12,7 @@ import java.util.Set;
  *       several), plus any lead assigned to them personally.</li>
  *   <li>A lead with no category is admin-only until it is assigned or given one.</li>
  *   <li>Support staff: only the leads given to them, whatever the category, assignee or date.</li>
+ *   <li>Marketing team: no leads.</li>
  *   <li>Not signed in: no leads.</li>
  * </ul>
  */
@@ -23,6 +24,7 @@ public final class LeadAccessScope {
     /** Staff only see leads created on or after this moment; null = no limit. Admins are never limited. */
     private final Instant staffCutoff;
     private final boolean support;
+    private final boolean marketing;
     /** The leads given to this support person; not used for anyone else. */
     private final Set<Long> supportLeads;
 
@@ -41,6 +43,7 @@ public final class LeadAccessScope {
         this.admin = auths.contains(AuthoritiesConstants.ADMIN);
         this.authorities = Set.copyOf(auths);
         this.support = !admin && auths.contains(AuthoritiesConstants.SUPPORT_STAFF);
+        this.marketing = !admin && auths.contains(AuthoritiesConstants.MARKETING);
         this.supportLeads = support ? Set.copyOf(supportLeads) : Set.of();
     }
 
@@ -114,7 +117,7 @@ public final class LeadAccessScope {
     /** True when this user may access a lead with the given visa type and assignee. */
     public boolean canAccess(String visaType, String assignedTo) {
         if (admin) return true;
-        if (support || login.isEmpty()) return false;
+        if (support || marketing || login.isEmpty()) return false;
         if (assignedTo != null && login.equalsIgnoreCase(assignedTo.trim())) return true;
         String role = roleFor(visaType);
         return role != null && authorities.contains(role);

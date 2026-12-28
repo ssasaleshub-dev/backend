@@ -8,6 +8,7 @@ import com.salescrm.domain.User;
 import com.salescrm.repository.UserRepository;
 import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.service.MailService;
+import com.salescrm.service.UserActivityService;
 import com.salescrm.service.UserService;
 import com.salescrm.service.dto.AdminUserDTO;
 import com.salescrm.web.rest.errors.BadRequestAlertException;
@@ -136,11 +137,15 @@ public class UserResource {
                     return Mono.error(new EmailAlreadyUsedException());
                 }
                 boolean support = isSupport(userDTO.getAuthorities());
+                if (!support && isMarketing(userDTO.getAuthorities())) {
+                    userDTO.setAuthorities(onlyMarketing());
+                }
                 return requireSuperAdminIf(isSuperAdmin(userDTO.getAuthorities()) || support)
                     .then(support ? checkSupport(userDTO, null) : Mono.empty())
                     .then(Mono.defer(() -> userService.createUser(userDTO)))
                     .flatMap(user -> support ? supportStaffService.saveStaffOf(user.getLogin(), userDTO.getStaffLogin()).thenReturn(user) : Mono.just(user));
             })
+            .doOnNext(user -> readMarketingTeamAgain())
             .doOnSuccess(mailService::sendCreationEmail)
             .map(user -> {
                 try {
@@ -195,8 +200,16 @@ public class UserResource {
                         boolean support = isSupport(userDTO.getAuthorities());
                         String oldLogin = current.getLogin();
                         boolean needed = targetIsSuper || isSuperAdmin(userDTO.getAuthorities()) || wasSupport || support;
+                        boolean marketing = !support && isMarketing(userDTO.getAuthorities());
+                        boolean wasMarketing = isMarketing(new AdminUserDTO(current).getAuthorities());
                         if (targetIsSuper && support) {
                             return Mono.error(supportProblem("A super admin cannot be support staff"));
+                        }
+                        if (targetIsSuper && marketing) {
+                            return Mono.error(supportProblem("A super admin cannot be in the marketing team"));
+                        }
+                        if (marketing) {
+                            userDTO.setAuthorities(onlyMarketing());
                         }
                         if (targetIsSuper) {
                             // The Users screen sends a single role, which must not silently drop this one
@@ -206,9 +219,12 @@ public class UserResource {
                         }
                         boolean wasAdmin = new AdminUserDTO(current).getAuthorities().contains(AuthoritiesConstants.ADMIN);
                         return requireSuperAdminIf(needed)
-                            .then(support ? checkSupport(userDTO, oldLogin) : Mono.empty())
+                            .then(support ? checkSupport(userDTO, oldLogin) : marketing ? checkHasNoSupport(oldLogin) : Mono.empty())
                             .then(Mono.defer(() -> userService.updateUser(userDTO)))
                             .flatMap(saved -> updateSupport(oldLogin, wasSupport, support, userDTO.getStaffLogin(), saved))
+                            .doOnNext(saved -> readMarketingTeamAgain())
+                            // They can no longer be the responsible person of a lead
+                            .flatMap(saved -> marketing && !wasMarketing ? handOverLeads(oldLogin, true).thenReturn(saved) : Mono.just(saved))
                             .flatMap(saved ->
                                 !wasAdmin && userDTO.getAuthorities().contains(AuthoritiesConstants.ADMIN)
                                     ? handOverLeads(saved.getLogin(), false).thenReturn(saved)
@@ -236,6 +252,25 @@ public class UserResource {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.salescrm.service.SupportStaffService supportStaffService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserActivityService userActivityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.MarketingTeamService marketingTeamService;
+
+    private void readMarketingTeamAgain() {
+        if (marketingTeamService != null) marketingTeamService.forget();
+    }
+
+    private static boolean isMarketing(Set<String> authorities) {
+        return authorities != null && authorities.contains(AuthoritiesConstants.MARKETING);
+    }
+
+    /** The marketing team holds only that role. */
+    private static Set<String> onlyMarketing() {
+        return new HashSet<>(Set.of(AuthoritiesConstants.MARKETING));
+    }
+
     private static boolean isSupport(Set<String> authorities) {
         return authorities != null && authorities.contains(AuthoritiesConstants.SUPPORT_STAFF);
     }
@@ -254,7 +289,15 @@ public class UserResource {
         return supportStaffService
             .canHaveSupport(staff)
             .flatMap(ok -> ok ? Mono.<Void>empty() : Mono.<Void>error(supportProblem("Support staff must work under an active staff member")))
-            .then(currentLogin == null ? Mono.just(false) : supportStaffService.hasSupport(currentLogin))
+            .then(currentLogin == null ? Mono.<Void>empty() : checkHasNoSupport(currentLogin));
+    }
+
+    private Mono<Void> checkHasNoSupport(String login) {
+        if (supportStaffService == null) {
+            return Mono.empty();
+        }
+        return supportStaffService
+            .hasSupport(login)
             .flatMap(has -> has ? Mono.<Void>error(supportProblem("This user has support staff. Move them to another staff member first")) : Mono.<Void>empty());
     }
 
@@ -281,6 +324,25 @@ public class UserResource {
     private static AdminUserDTO withStaff(AdminUserDTO user, Map<String, String> staffOf) {
         if (isSupport(user.getAuthorities())) user.setStaffLogin(staffOf.get(user.getLogin().toLowerCase()));
         return user;
+    }
+
+    /** Without it, for whatever reason, the list of users is still there. */
+    private Mono<Map<String, UserActivityService.Activity>> activity() {
+        return userActivityService == null
+            ? Mono.just(Map.of())
+            : userActivityService.byLogin().onErrorResume(e -> {
+                LOG.warn("Last activity of the users could not be read: {}", e.getMessage());
+                return Mono.just(Map.of());
+            });
+    }
+
+    private Flux<AdminUserDTO> withDetails(Flux<AdminUserDTO> users) {
+        return Mono.zip(staffOfSupport(), activity()).flatMapMany(details ->
+            users.map(user -> {
+                user.setActivity(details.getT2().get(user.getLogin().toLowerCase()));
+                return withStaff(user, details.getT1());
+            })
+        );
     }
 
     /** Runs after the user is saved or deleted, so a problem with the leads never undoes that. */
@@ -315,7 +377,7 @@ public class UserResource {
                     page
                 )
             )
-            .map(headers -> ResponseEntity.ok().headers(headers).body(staffOfSupport().flatMapMany(staffOf -> userService.getAllManagedUsers(pageable).map(u -> withStaff(u, staffOf)))));
+            .map(headers -> ResponseEntity.ok().headers(headers).body(withDetails(userService.getAllManagedUsers(pageable))));
     }
 
     private static boolean isSuperAdmin(Set<String> authorities) {
@@ -380,6 +442,7 @@ public class UserResource {
                         })
                 )
             )
+            .then(Mono.fromRunnable(this::readMarketingTeamAgain))
             .then(Mono.defer(() -> handOverLeads(login, true)))
             .then(
                 Mono.just(

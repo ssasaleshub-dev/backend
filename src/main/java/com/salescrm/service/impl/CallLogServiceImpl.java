@@ -16,6 +16,7 @@ import com.salescrm.service.dto.LeadActivityDTO;
 import com.salescrm.service.util.LeadIdCrypto;
 import com.salescrm.service.util.PhoneNormalizer;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -234,6 +235,21 @@ public class CallLogServiceImpl implements CallLogService {
         int safeLimit = Math.min(Math.max(limit, 1), 200);
         int safeOffset = Math.max(offset, 0);
         return callLogRepository.findAllRecent(safeLimit, safeOffset).map(this::toDto);
+    }
+
+    @Override
+    public Flux<PhoneLead> findLeadsByPhone(String phoneNumber) {
+        String phone = normalizePhone(phoneNumber);
+        if (phone.isBlank()) {
+            return Flux.empty();
+        }
+        return customerRepository
+            .findByPhoneNumber(phone)
+            .switchIfEmpty(Mono.defer(() -> findCustomerByDigitsSuffix(phone)))
+            .flatMapMany(customer ->
+                leadRepository.findByCustomer(customer.getId()).map(lead -> new PhoneLead(lead.getId(), customer.getFullName()))
+            )
+            .sort(Comparator.comparing(PhoneLead::leadId).reversed());
     }
 
     private Mono<LeadMatch> resolveLeadMatch(String rawLeadId, String normalizedPhone) {

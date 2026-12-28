@@ -71,6 +71,16 @@ class LeadAutoAssignServiceTest {
     }
 
     @Test
+    void theMarketingTeamIsNeverGivenLeads() {
+        programPeople = Map.of(AuthoritiesConstants.WORK_VISA, "maya");
+        when(users.findAllWithAuthorities(any(Pageable.class))).thenReturn(
+            Flux.just(user("maya", true, AuthoritiesConstants.MARKETING), user("ravi", true, AuthoritiesConstants.WORK_VISA))
+        );
+        assertThat(assign("WORK_VISA", null)).isEqualTo("ravi");
+        assertThat(assign("LLB_ADMISSION", null)).isNull();
+    }
+
+    @Test
     void someoneWithOneProgramIsNotGivenOtherLeads() {
         when(users.findAllWithAuthorities(any(Pageable.class))).thenReturn(Flux.just(user("ravi", true, AuthoritiesConstants.WORK_VISA)));
         assertThat(assign("LLB_ADMISSION", null)).isNull();
