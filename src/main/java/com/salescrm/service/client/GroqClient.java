@@ -35,10 +35,6 @@ public class GroqClient {
         }
     }
 
-    /** Words of these calls, so they are written the right way. */
-    private static final String WORDS =
-        "வணக்கம், SSA consultancy-ல இருந்து பேசுறோம். Europe visa, work visa, study visa, passport, documents, IELTS, counselling, fees பத்தி பேசலாமா?";
-
     private static final String TO_ENGLISH =
         """
         You translate phone calls of SSA, an overseas visa and education consultancy in India, into simple English.
@@ -70,14 +66,16 @@ public class GroqClient {
         return !apiKey.isEmpty();
     }
 
-    /** What was said, in the language it was said in, one line per sentence. Blank when nobody spoke. */
+    /**
+     * What was said, in the language it was said in, one line per sentence. Blank when nobody spoke.
+     * Sent without hint words (prompt): in real calls the model wrote those down instead of what was said.
+     */
     public Mono<String> transcribe(String recordingUrl) {
         MultipartBodyBuilder form = new MultipartBodyBuilder();
         form.part("url", recordingUrl);
         form.part("model", "whisper-large-v3");
         form.part("response_format", "verbose_json");
         form.part("temperature", "0");
-        form.part("prompt", WORDS);
         if (!language.isEmpty()) form.part("language", language);
         return web
             .post()
@@ -150,15 +148,14 @@ public class GroqClient {
         }
     }
 
-    /** Leaves out what the model makes up when nobody speaks: silence, the same line again and again, or our own words. */
+    /** Leaves out what the model makes up when nobody speaks: silence, or the same line again and again. */
     static String spokenLines(JsonNode json) {
         List<String> lines = new ArrayList<>();
         for (JsonNode segment : json.path("segments")) {
             String text = segment.path("text").asText("").trim();
             boolean silence = segment.path("no_speech_prob").asDouble() > 0.6 && segment.path("avg_logprob").asDouble() < -1;
             boolean again = !lines.isEmpty() && lines.get(lines.size() - 1).equals(text);
-            boolean ourWords = text.length() > 30 && WORDS.contains(text); // people do say the single words
-            if (!text.isEmpty() && !silence && !again && !ourWords) lines.add(text);
+            if (!text.isEmpty() && !silence && !again) lines.add(text);
         }
         return String.join("\n", lines);
     }

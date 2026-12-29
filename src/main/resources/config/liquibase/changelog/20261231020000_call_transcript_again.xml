@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The first texts could hold our own hint words instead of what was said: all of them are written again.
+         Only the texts; the calls and recordings are not touched. -->
+    <changeSet id="20261231020000-1" author="salescrm" failOnError="false">
+        <sql>
+            UPDATE call_transcript SET state = 'WAITING', spoken = NULL, english = NULL, tries = 0, next_try_at = now()
+            WHERE spoken IS NOT NULL;
+        </sql>
+        <rollback/>
+    </changeSet>
+
+    <!-- Somebody corrected the text by hand -->
+    <changeSet id="20261231020000-2" author="salescrm" failOnError="false">
+        <sql>ALTER TABLE call_transcript ADD COLUMN edited BOOLEAN NOT NULL DEFAULT false;</sql>
+        <rollback>
+            <sql>ALTER TABLE call_transcript DROP COLUMN edited;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

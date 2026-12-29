@@ -47,17 +47,15 @@ class GroqClientTest {
     }
 
     @Test
-    void leavesOutSilenceRepeatsAndOurOwnWords() throws Exception {
+    void leavesOutSilenceAndRepeats() throws Exception {
         String json =
             """
             {"segments":[
               {"text":" Hello ","no_speech_prob":0.01,"avg_logprob":-0.2},
               {"text":"Hello","no_speech_prob":0.01,"avg_logprob":-0.2},
               {"text":"Thank you for watching","no_speech_prob":0.9,"avg_logprob":-1.4},
-              {"text":"Europe visa, work visa, study visa, passport","no_speech_prob":0.1,"avg_logprob":-0.4},
-              {"text":"passport","no_speech_prob":0.1,"avg_logprob":-0.4},
               {"text":"How much is the fee?","no_speech_prob":0.7,"avg_logprob":-0.3}]}""";
-        assertThat(GroqClient.spokenLines(new ObjectMapper().readTree(json))).isEqualTo("Hello\npassport\nHow much is the fee?");
+        assertThat(GroqClient.spokenLines(new ObjectMapper().readTree(json))).isEqualTo("Hello\nHow much is the fee?");
         assertThat(GroqClient.spokenLines(new ObjectMapper().readTree("{}"))).isEmpty();
     }
 

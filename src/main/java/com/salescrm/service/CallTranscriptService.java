@@ -42,13 +42,14 @@ public class CallTranscriptService {
         MAX_BYTES +
         " THEN 'WAITING' ELSE 'SKIPPED' END ";
 
-    /** One call: when it ended, who called and what was said, in English. */
-    public record CallText(Long callId, Instant endedAt, String agentName, String text) {}
+    /** One call: when it ended, who called and what was said, in English. edited: corrected by hand. */
+    public record CallText(Long callId, Instant endedAt, String agentName, String text, boolean edited) {}
 
     /**
      * waiting: a call of the last minutes gets its text soon.
      * states: of every recording. NONE, WAITING, LIMIT (Groq takes no more for now), RETRY (went wrong, tried again later),
-     * DONE, EMPTY (nobody spoke), SKIPPED (Groq cannot take this file) or FAILED. Null when they cannot be read.
+     * DONE, EMPTY (nobody spoke), DELETED (by hand; only the button brings it back), SKIPPED (Groq cannot take this file) or
+     * FAILED. Null when they cannot be read.
      */
     public record CallTexts(List<CallText> texts, boolean waiting, Map<Long, String> states) {}
 
@@ -117,6 +118,32 @@ public class CallTranscriptService {
             });
     }
 
+    /** Corrects a text by hand. Answers DONE, NONE when there is no text, or ERROR. */
+    public Mono<String> edit(Long leadId, Long callId, String text) {
+        return change(leadId, callId, "english = :text, edited = true", text);
+    }
+
+    /** Takes a text away; it does not come back by itself. Answers DELETED, NONE when there is no text, or ERROR. */
+    public Mono<String> delete(Long leadId, Long callId) {
+        return change(leadId, callId, "state = :text, spoken = NULL, english = NULL, edited = false", "DELETED");
+    }
+
+    private Mono<String> change(Long leadId, Long callId, String set, String text) {
+        Mono<String> change = db
+            .sql(
+                "UPDATE call_transcript t SET " +
+                set +
+                " FROM call_log c WHERE c.id = t.call_log_id AND c.id = :call AND c.lead_id = :lead AND t.state = 'DONE' RETURNING t.state"
+            )
+            .bind("text", text)
+            .bind("call", callId)
+            .bind("lead", leadId)
+            .map(row -> row.get("state", String.class))
+            .one()
+            .defaultIfEmpty("NONE");
+        return quick(change, "ERROR");
+    }
+
     /**
      * For the questions of a page: the database itself stops them after a second, and only a few are asked at once, so the
      * rest of the server never waits for them. When one cannot be answered, the page gets the other answer.
@@ -140,7 +167,7 @@ public class CallTranscriptService {
     private Mono<CallTexts> readTexts(Long leadId) {
         return db
             .sql(
-                "SELECT c.id, c.ended_at AT TIME ZONE 'UTC' AS ended_at, COALESCE(NULLIF(c.agent_name, ''), c.agent_login) AS agent, t.english, " +
+                "SELECT c.id, c.ended_at AT TIME ZONE 'UTC' AS ended_at, COALESCE(NULLIF(c.agent_name, ''), c.agent_login) AS agent, t.english, t.edited, " +
                 "CASE WHEN t.state IS NULL THEN 'NONE' WHEN t.state <> 'WAITING' OR t.next_try_at <= now() THEN t.state " +
                 "WHEN t.tries > 0 THEN 'RETRY' ELSE 'LIMIT' END AS state, " +
                 "COALESCE(t.state, 'WAITING') = 'WAITING' AND c.ended_at AT TIME ZONE 'UTC' > now() - INTERVAL '20 minutes' AS recent " +
@@ -154,7 +181,8 @@ public class CallTranscriptService {
                         row.get("id", Long.class),
                         row.get("ended_at", Instant.class),
                         row.get("agent", String.class),
-                        row.get("english", String.class)
+                        row.get("english", String.class),
+                        Boolean.TRUE.equals(row.get("edited", Boolean.class))
                     ),
                     row.get("state", String.class),
                     Boolean.TRUE.equals(row.get("recent", Boolean.class))
