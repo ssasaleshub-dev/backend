@@ -1,13 +1,17 @@
 package com.salescrm.web.rest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 import com.salescrm.domain.enumeration.LeadQuality;
 import com.salescrm.domain.enumeration.LeadSource;
 import com.salescrm.domain.enumeration.PlatformType;
 import com.salescrm.domain.enumeration.LeadStatus;
+import com.salescrm.service.LeadChangeLogService;
 import com.salescrm.service.LeadDetailedService;
 import com.salescrm.service.dto.LeadDetailedDTO;
 import com.salescrm.service.dto.LeadQualityUpdateDTO;
@@ -27,11 +31,16 @@ class LeadManagementResourceTest {
     @Mock
     private LeadDetailedService leadDetailedService;
 
+    @Mock
+    private LeadChangeLogService changeLog;
+
     private LeadManagementResource leadManagementResource;
 
     @BeforeEach
     void setUp() {
-        leadManagementResource = new LeadManagementResource(leadDetailedService);
+        leadManagementResource = new LeadManagementResource(leadDetailedService, changeLog);
+        // Runs the update as it is
+        lenient().when(changeLog.track(anyLong(), any())).thenAnswer(i -> i.getArgument(1));
     }
 
     private static LeadDetailedDTO contact(Long id, String phone, String email) {

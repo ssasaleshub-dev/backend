@@ -41,6 +41,11 @@ public interface LeadDetailedService {
     Mono<LeadDetailedDTO> findDetailedById(Long id);
 
     /**
+     * One lead, whoever is signed in. Only for looking at: check who may see it before calling this.
+     */
+    Mono<LeadDetailedDTO> findForOverview(Long id);
+
+    /**
      * Updates the status and optional notes of a lead.
      *
      * @param id lead ID

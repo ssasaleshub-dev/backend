@@ -1,5 +1,6 @@
 package com.salescrm.web.rest;
 
+import com.salescrm.service.LeadChangeLogService;
 import com.salescrm.service.LeadDetailedService;
 import com.salescrm.service.dto.LeadDetailedDTO;
 import com.salescrm.service.dto.LeadQualityUpdateDTO;
@@ -22,9 +23,11 @@ public class LeadManagementResource {
     private static final Logger LOG = LoggerFactory.getLogger(LeadManagementResource.class);
 
     private final LeadDetailedService leadDetailedService;
+    private final LeadChangeLogService changeLog;
 
-    public LeadManagementResource(LeadDetailedService leadDetailedService) {
+    public LeadManagementResource(LeadDetailedService leadDetailedService, LeadChangeLogService changeLog) {
         this.leadDetailedService = leadDetailedService;
+        this.changeLog = changeLog;
     }
 
     /**
@@ -125,7 +128,7 @@ public class LeadManagementResource {
         if (leadId == null) {
             return Mono.just(ResponseEntity.notFound().build());
         }
-        return leadDetailedService.updateStatus(leadId, updateDTO.getStatus(), updateDTO.getNotes())
+        return changeLog.track(leadId, leadDetailedService.updateStatus(leadId, updateDTO.getStatus(), updateDTO.getNotes()))
             .map(ResponseEntity::ok)
             .defaultIfEmpty(ResponseEntity.notFound().build());
     }
@@ -199,7 +202,7 @@ public class LeadManagementResource {
         if (leadId == null) {
             return Mono.just(ResponseEntity.notFound().build());
         }
-        return leadDetailedService.updateAssignment(leadId, assignedTo)
+        return changeLog.track(leadId, leadDetailedService.updateAssignment(leadId, assignedTo))
             .map(ResponseEntity::ok)
             .defaultIfEmpty(ResponseEntity.notFound().build());
     }

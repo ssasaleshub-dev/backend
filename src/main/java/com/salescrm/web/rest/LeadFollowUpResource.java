@@ -40,6 +40,19 @@ public class LeadFollowUpResource {
             });
     }
 
+    /** {@code GET /next-activities} : for the marketing team and administrators, the open reminder of each lead that has one, by lead token. */
+    @GetMapping("/next-activities")
+    public Mono<Map<String, LeadFollowUpService.NextActivity>> getNextActivities() {
+        return access
+            .requireSeesAllLeads()
+            .then(Mono.defer(followUps::nextActivities))
+            .map(byLead -> {
+                Map<String, LeadFollowUpService.NextActivity> byToken = new LinkedHashMap<>();
+                byLead.forEach((lead, next) -> byToken.put(LeadIdCrypto.encrypt(lead), next));
+                return byToken;
+            });
+    }
+
     /** {@code GET} : only the filled-in follow-ups. */
     @GetMapping("/{id}/follow-ups")
     public Mono<List<LeadFollowUpDTO>> get(@PathVariable String id) {

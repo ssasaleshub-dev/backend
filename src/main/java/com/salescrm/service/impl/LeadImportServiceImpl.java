@@ -366,6 +366,7 @@ public class LeadImportServiceImpl implements LeadImportService {
 
         return leadRepository.findByExternalId(row.getId())
             .flatMap(existing -> {
+                LeadStatus before = existing.getStatus();
                 existing.setStatus(status);
                 existing.setUpdatedAt(Instant.now());
                 if (customer != null && customer.getId() != null && existing.getCustomerId() == null) {
@@ -383,7 +384,11 @@ public class LeadImportServiceImpl implements LeadImportService {
                 if ((existing.getMetaFormResponses() == null || existing.getMetaFormResponses().isBlank()) && row.getMetaFormResponses() != null) {
                     existing.setMetaFormResponses(row.getMetaFormResponses());
                 }
-                return leadRepository.save(existing);
+                return leadRepository
+                    .save(existing)
+                    .flatMap(saved ->
+                        changeLog == null ? Mono.just(saved) : changeLog.stageChanged(saved.getId(), before, status).thenReturn(saved)
+                    );
             })
             .switchIfEmpty(Mono.defer(() -> {
                 Lead newLead = new Lead();
@@ -413,6 +418,9 @@ public class LeadImportServiceImpl implements LeadImportService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.salescrm.service.LeadAutoAssignService leadAutoAssignService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.salescrm.service.LeadChangeLogService changeLog;
 
     /** A new lead goes to the person who handles its program; a chosen person is never replaced. */
     private Mono<LeadPreference> saveNew(LeadPreference pref) {

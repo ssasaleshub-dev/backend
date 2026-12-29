@@ -69,6 +69,10 @@ public class CallLog implements Serializable {
     @Column("recording_size")
     private Long recordingSize;
 
+    /** SHA-256 of the recording. Kept when an admin deletes the recording, so that a phone does not bring it back. */
+    @Column("recording_hash")
+    private String recordingHash;
+
     @Column("notes")
     private String notes;
 
@@ -191,6 +195,14 @@ public class CallLog implements Serializable {
 
     public void setRecordingSize(Long recordingSize) {
         this.recordingSize = recordingSize;
+    }
+
+    public String getRecordingHash() {
+        return recordingHash;
+    }
+
+    public void setRecordingHash(String recordingHash) {
+        this.recordingHash = recordingHash;
     }
 
     public String getNotes() {

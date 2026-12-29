@@ -15,9 +15,13 @@ import com.salescrm.service.dto.CallLogSyncRequest;
 import com.salescrm.service.dto.LeadActivityDTO;
 import com.salescrm.service.util.LeadIdCrypto;
 import com.salescrm.service.util.PhoneNormalizer;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
@@ -39,6 +44,9 @@ import reactor.core.publisher.Mono;
 public class CallLogServiceImpl implements CallLogService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CallLogServiceImpl.class);
+
+    /** Starts the device call id of an entry made from a recording alone. */
+    private static final String FOUND = "recording-";
 
     private final CallLogRepository callLogRepository;
     private final CustomerRepository customerRepository;
@@ -92,15 +100,8 @@ public class CallLogServiceImpl implements CallLogService {
         Instant startedAt = request.getStartedAt() != null ? request.getStartedAt() : endedAt.minusSeconds(duration);
 
         Mono<LeadMatch> leadMatchMono = resolveLeadMatch(request.getLeadId(), normalizedPhone);
-        Mono<String> agentNameMono = userRepository
-            .findOneByLogin(agentLogin)
-            .map(u -> {
-                String name = ((u.getFirstName() != null ? u.getFirstName() : "") + " " + (u.getLastName() != null ? u.getLastName() : "")).trim();
-                return name.isEmpty() ? agentLogin : name;
-            })
-            .defaultIfEmpty(agentLogin);
 
-        return Mono.zip(leadMatchMono, agentNameMono).flatMap(tuple -> {
+        return Mono.zip(leadMatchMono, agentName(agentLogin)).flatMap(tuple -> {
             LeadMatch match = tuple.getT1();
             String agentName = tuple.getT2();
 
@@ -130,6 +131,16 @@ public class CallLogServiceImpl implements CallLogService {
         });
     }
 
+    private Mono<String> agentName(String agentLogin) {
+        return userRepository
+            .findOneByLogin(agentLogin)
+            .map(u -> {
+                String name = ((u.getFirstName() != null ? u.getFirstName() : "") + " " + (u.getLastName() != null ? u.getLastName() : "")).trim();
+                return name.isEmpty() ? agentLogin : name;
+            })
+            .defaultIfEmpty(agentLogin);
+    }
+
     @Override
     public Mono<CallLogDTO> attachRecording(Long callLogId, FilePart filePart, String agentLogin, boolean isAdmin) {
         if (fileStorageService == null) {
@@ -142,17 +153,143 @@ public class CallLogServiceImpl implements CallLogService {
                 if (!isAdmin && !callLog.getAgentLogin().equalsIgnoreCase(agentLogin)) {
                     return Mono.error(new AccessDeniedException("You cannot attach a recording to another agent's call"));
                 }
+                AtomicReference<String> hash = new AtomicReference<>();
                 return fileStorageService
-                    .uploadFile(filePart, "call-recordings")
-                    .flatMap(upload -> {
-                        callLog.setRecordingUrl(upload.url());
-                        callLog.setRecordingKey(upload.key());
-                        callLog.setRecordingFileName(upload.fileName());
-                        callLog.setRecordingSize(upload.fileSize());
-                        return callLogRepository.save(callLog);
+                    .uploadFile(filePart, "call-recordings", (fileHash, size) -> {
+                        hash.set(fileHash);
+                        return Mono.just(true);
                     })
+                    .flatMap(upload ->
+                        // Read again: the outcome may have been saved while a long recording was on its way
+                        callLogRepository.findById(callLogId).flatMap(fresh -> saveRecording(fresh, upload, hash.get()))
+                    )
+                    .flatMap(saved -> removeFoundCopy(saved).thenReturn(saved))
                     .map(this::toDto);
             });
+    }
+
+    private Mono<CallLog> saveRecording(CallLog callLog, FileStorageService.FileUploadResponse upload, String hash) {
+        callLog.setRecordingUrl(upload.url());
+        callLog.setRecordingKey(upload.key());
+        callLog.setRecordingFileName(upload.fileName());
+        callLog.setRecordingSize(upload.fileSize());
+        callLog.setRecordingHash(hash);
+        return callLogRepository.save(callLog);
+    }
+
+    /** The recording was found on the phone before its call reached the server: the call replaces that entry. */
+    private Mono<Void> removeFoundCopy(CallLog call) {
+        return callLogRepository
+            .findByRecordingHash(call.getRecordingHash())
+            .filter(copy ->
+                !copy.getId().equals(call.getId()) &&
+                copy.getRecordingUrl() != null &&
+                copy.getNotes() == null &&
+                call.getLeadId() != null &&
+                call.getLeadId().equals(copy.getLeadId()) &&
+                copy.getDeviceCallId() != null &&
+                copy.getDeviceCallId().startsWith(FOUND)
+            )
+            .concatMap(copy -> callLogRepository.delete(copy).then(Mono.defer(() -> fileStorageService.deleteFile(copy.getRecordingKey()))))
+            .then();
+    }
+
+    /** Without one transaction around it: a long upload would hold a database connection all the time. */
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Mono<CallLogDTO> addFoundRecording(FoundRecording found, FilePart filePart, String agentLogin) {
+        if (fileStorageService == null) {
+            return Mono.error(new IllegalStateException("Cloudflare R2 file storage is not configured"));
+        }
+        String login = agentLogin.trim().toLowerCase(Locale.ROOT);
+        return leadRepository
+            .findById(found.leadId())
+            .flatMap(lead -> Mono.justOrEmpty(lead.getCustomerId()))
+            .flatMap(customerRepository::findById)
+            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead not found")))
+            .flatMap(customer -> {
+                if (!namesNumber(filePart.filename(), customer.getPhoneNumber())) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "The recording is not of this lead's number"));
+                }
+                AtomicReference<String> hash = new AtomicReference<>();
+                AtomicReference<Long> callId = new AtomicReference<>();
+                return fileStorageService
+                    .uploadFile(filePart, "call-recordings", (fileHash, size) -> {
+                        hash.set(fileHash);
+                        return callLogRepository
+                            .findByRecordingHash(fileHash)
+                            .hasElements()
+                            .flatMap(known ->
+                                known
+                                    ? Mono.just(false)
+                                    : callLogRepository
+                                          .findByLeadIdOrderByEndedAtDesc(found.leadId())
+                                          .collectList()
+                                          .map(calls -> {
+                                              if (savedBeforeHashes(calls, filePart.filename(), size)) return false;
+                                              Optional<CallLog> call = callWithoutRecording(calls, found.endedAt(), login);
+                                              call.ifPresent(c -> callId.set(c.getId()));
+                                              return call.map(c -> c.getRecordingHash() == null).orElse(true); // a hash without a recording: deleted
+                                          })
+                            );
+                    })
+                    .flatMap(upload ->
+                        callId.get() != null
+                            ? callLogRepository.findById(callId.get()).flatMap(call -> saveRecording(call, upload, hash.get()))
+                            : agentName(login).flatMap(name ->
+                                  saveRecording(foundCall(found, customer, login, name, hash.get()), upload, hash.get()).flatMap(saved ->
+                                      recordLeadActivityIfMatched(saved).thenReturn(saved)
+                                  )
+                              )
+                    );
+            })
+            .map(this::toDto);
+    }
+
+    private static CallLog foundCall(FoundRecording found, Customer customer, String login, String agentName, String hash) {
+        CallLog call = new CallLog();
+        call.setLeadId(found.leadId());
+        call.setCustomerId(customer.getId());
+        call.setPhoneNumber(customer.getPhoneNumber());
+        call.setDirection("INCOMING".equals(found.direction()) || "OUTGOING".equals(found.direction()) ? found.direction() : "UNKNOWN");
+        call.setStatus("CONNECTED");
+        call.setDurationSeconds(found.durationSeconds());
+        call.setStartedAt(found.endedAt().minusSeconds(found.durationSeconds()));
+        call.setEndedAt(found.endedAt());
+        call.setAgentLogin(login);
+        call.setAgentName(agentName);
+        call.setDeviceCallId(FOUND + hash);
+        return call;
+    }
+
+    /** Phones put the number of the call in the name of the recording. */
+    private static boolean namesNumber(String fileName, String phoneNumber) {
+        String digits = phoneNumber == null ? "" : phoneNumber.replaceAll("[^0-9]", "");
+        String number = digits.substring(Math.max(0, digits.length() - 10));
+        return number.length() >= 8 && fileName != null && fileName.replaceAll("[\\s().-]", "").contains(number);
+    }
+
+    /** Recordings saved before the hash was kept are known by their name and size. */
+    private static boolean savedBeforeHashes(List<CallLog> calls, String fileName, long size) {
+        return calls
+            .stream()
+            .anyMatch(c ->
+                c.getRecordingHash() == null &&
+                c.getRecordingSize() != null &&
+                c.getRecordingSize() == size &&
+                fileName.equals(c.getRecordingFileName())
+            );
+    }
+
+    /** This person's call that ended when the recording did, by the same limits as on the phone. */
+    private static Optional<CallLog> callWithoutRecording(List<CallLog> calls, Instant recordedUntil, String login) {
+        return calls
+            .stream()
+            .filter(c -> c.getRecordingUrl() == null && login.equalsIgnoreCase(c.getAgentLogin()))
+            .filter(c -> c.getDurationSeconds() != null && c.getDurationSeconds() > 0)
+            .filter(c -> !recordedUntil.isAfter(c.getEndedAt().plusSeconds(45)))
+            .filter(c -> !recordedUntil.isBefore(c.getEndedAt().minusSeconds(c.getDurationSeconds() + 30L)))
+            .min(Comparator.comparing(c -> Duration.between(c.getEndedAt(), recordedUntil).abs()));
     }
 
     @Override
@@ -171,6 +308,7 @@ public class CallLogServiceImpl implements CallLogService {
 
                 return storageDelete.then(
                     Mono.defer(() -> {
+                        if (callLog.getRecordingHash() == null) callLog.setRecordingHash("deleted");
                         callLog.setRecordingUrl(null);
                         callLog.setRecordingKey(null);
                         callLog.setRecordingFileName(null);
@@ -299,12 +437,14 @@ public class CallLogServiceImpl implements CallLogService {
         activity.setUserName(saved.getAgentName() != null ? saved.getAgentName() : saved.getAgentLogin());
         activity.setActionType("OUTREACH");
         activity.setSummary(
-            String.format(
-                "%s call (%s) - %s",
-                capitalize(saved.getDirection()),
-                formatDuration(saved.getDurationSeconds()),
-                saved.getStatus()
-            )
+            "UNKNOWN".equals(saved.getDirection())
+                ? String.format("Call recording added (%s)", formatDuration(saved.getDurationSeconds()))
+                : String.format(
+                      "%s call (%s) - %s",
+                      capitalize(saved.getDirection()),
+                      formatDuration(saved.getDurationSeconds()),
+                      saved.getStatus()
+                  )
         );
         activity.setDetails(saved.getNotes());
         activity.setCreatedAt(saved.getEndedAt());

@@ -58,6 +58,18 @@ class LeadFollowUpResourceTest {
     }
 
     @Test
+    void onlyThoseWhoSeeAllLeadsGetTheNextActivitiesAndNeverTheDatabaseId() {
+        var next = new LeadFollowUpService.NextActivity(LocalDate.of(2026, 12, 29), LocalTime.of(15, 0), "Call back", "Ravi");
+        when(service.nextActivities()).thenReturn(Mono.just(Map.of(958L, next)));
+        when(access.requireSeesAllLeads()).thenReturn(Mono.error(new AccessDeniedException("no")));
+        assertThatThrownBy(() -> resource.getNextActivities().block()).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(service);
+
+        when(access.requireSeesAllLeads()).thenReturn(Mono.empty());
+        assertThat(resource.getNextActivities().block()).isEqualTo(Map.of(LeadIdCrypto.encrypt(958L), next)).doesNotContainKey("958");
+    }
+
+    @Test
     void refusesWrongNumbersAndTooLongFeedback() {
         for (var bad : List.of(
             new LeadFollowUpDTO(0, null, null, "x", false),

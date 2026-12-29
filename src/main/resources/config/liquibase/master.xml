@@ -71,4 +71,5 @@
     <include file="config/liquibase/changelog/20261228000000_lead_personal.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261229000000_user_activity.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261230000000_marketing_role.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20261231000000_recording_hash.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>

@@ -18,6 +18,8 @@ public interface CallLogRepository extends ReactiveCrudRepository<CallLog, Long>
 
     Mono<CallLog> findFirstByAgentLoginAndDeviceCallId(String agentLogin, String deviceCallId);
 
+    Flux<CallLog> findByRecordingHash(String recordingHash);
+
     @Query("SELECT * FROM call_log ORDER BY ended_at DESC LIMIT :limit OFFSET :offset")
     Flux<CallLog> findAllRecent(int limit, int offset);
 }

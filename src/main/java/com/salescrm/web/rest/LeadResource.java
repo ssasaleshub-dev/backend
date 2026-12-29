@@ -47,11 +47,15 @@ public class LeadResource {
 
     private final com.salescrm.service.LeadAccessService leadAccessService;
 
+    private final com.salescrm.service.LeadChangeLogService changeLog;
+
     public LeadResource(
         LeadService leadService,
         LeadRepository leadRepository,
-        com.salescrm.service.LeadAccessService leadAccessService
+        com.salescrm.service.LeadAccessService leadAccessService,
+        com.salescrm.service.LeadChangeLogService changeLog
     ) {
+        this.changeLog = changeLog;
         this.leadService = leadService;
         this.leadRepository = leadRepository;
         this.leadAccessService = leadAccessService;
@@ -119,8 +123,8 @@ public class LeadResource {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
                 }
 
-                return leadService
-                    .update(leadDTO)
+                return changeLog
+                    .track(numericId, leadService.update(leadDTO))
                     .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
                     .map(result ->
                         ResponseEntity.ok()
@@ -166,7 +170,9 @@ public class LeadResource {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
                 }
 
-                Mono<LeadDTO> result = leadService.partialUpdate(leadDTO);
+                Mono<LeadDTO> update = leadService.partialUpdate(leadDTO);
+                // Most of these save only the notes
+                Mono<LeadDTO> result = leadDTO.getStatus() == null ? update : changeLog.track(numericId, update);
 
                 return result
                     .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))

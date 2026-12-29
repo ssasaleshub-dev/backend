@@ -82,6 +82,36 @@ public class LeadFollowUpService {
             );
     }
 
+    /** The reminder a lead is waiting for: when, what, and whose it is. */
+    public record NextActivity(LocalDate date, LocalTime time, String title, String person) {}
+
+    /** One open reminder for every lead that has any: the nearest one to come, or else the last one that is overdue. By lead id. */
+    public Mono<Map<Long, NextActivity>> nextActivities() {
+        return db
+            .sql(
+                "SELECT DISTINCT ON (e.candidate_id) e.candidate_id, e.event_date, e.event_time, e.title, " +
+                "COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), u.login, e.user_id) AS person " +
+                "FROM (SELECT r.*, r.event_date + COALESCE(r.event_time, TIME '09:00') AS due FROM crm_events_reminders r " +
+                "WHERE r.candidate_id IS NOT NULL AND r.is_completed IS NOT TRUE) e " +
+                "LEFT JOIN jhi_user u ON LOWER(u.login) = LOWER(TRIM(e.user_id)) " +
+                "ORDER BY e.candidate_id, (e.due >= :now) DESC, CASE WHEN e.due >= :now THEN e.due END, e.due DESC, e.id"
+            )
+            .bind("now", LocalDateTime.now(clock.withZone(IST)))
+            .map(row ->
+                Map.entry(
+                    row.get("candidate_id", Long.class),
+                    new NextActivity(
+                        row.get("event_date", LocalDate.class),
+                        row.get("event_time", LocalTime.class),
+                        row.get("title", String.class),
+                        row.get("person", String.class)
+                    )
+                )
+            )
+            .all()
+            .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
     /**
      * Saves only the follow-ups in the list, all or none; the others stay as they are.
      *

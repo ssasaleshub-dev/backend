@@ -1,12 +1,20 @@
 package com.salescrm.service;
 
-import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
@@ -28,7 +36,7 @@ public class FileStorageService {
     }
 
     /** Largest upload accepted (bytes). */
-    static final long MAX_UPLOAD_BYTES = 25L * 1024 * 1024;
+    static final long MAX_UPLOAD_BYTES = 50L * 1024 * 1024;
 
     /** Folders the app uploads into. Anything else is rejected. */
     private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads", "tones", "call-recordings");
@@ -71,7 +79,19 @@ public class FileStorageService {
         return new org.springframework.web.server.ResponseStatusException(status, message);
     }
 
+    /** Asked before a file is stored. */
+    @FunctionalInterface
+    public interface UploadCheck {
+        /** @param hash SHA-256 of the content: the same file has the same one, whatever its name */
+        Mono<Boolean> store(String hash, long size);
+    }
+
     public Mono<FileUploadResponse> uploadFile(FilePart filePart, String folder) {
+        return uploadFile(filePart, folder, (hash, size) -> Mono.just(true));
+    }
+
+    /** Empty when the check says not to store the file. */
+    public Mono<FileUploadResponse> uploadFile(FilePart filePart, String folder, UploadCheck check) {
         String originalFilename = filePart.filename() != null ? filePart.filename() : "file";
         String extension = "";
         int dotIdx = originalFilename.lastIndexOf('.');
@@ -96,34 +116,18 @@ public class FileStorageService {
             return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Call recordings must be audio files."));
         }
         String key = targetFolder + "/" + UUID.randomUUID() + extension;
-        java.util.concurrent.atomic.AtomicLong received = new java.util.concurrent.atomic.AtomicLong();
 
-        return filePart
-            .content()
-            .map(dataBuffer -> {
-                byte[] bytes = new byte[dataBuffer.readableByteCount()];
-                dataBuffer.read(bytes);
-                DataBufferUtils.release(dataBuffer);
-                if (received.addAndGet(bytes.length) > MAX_UPLOAD_BYTES) {
-                    throw badUpload(org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE, "Files must be 25 MB or smaller.");
-                }
-                return ByteBuffer.wrap(bytes);
-            })
-            .reduce((b1, b2) -> {
-                ByteBuffer combined = ByteBuffer.allocate(b1.remaining() + b2.remaining());
-                combined.put(b1).put(b2);
-                combined.flip();
-                return combined;
-            })
-            .flatMap(byteBuffer -> {
-                long size = byteBuffer.remaining();
+        // Through a temporary file: big uploads would fill the server's memory
+        return Mono.usingWhen(
+            Mono.fromCallable(() -> Files.createTempFile("upload-", ".tmp")).subscribeOn(Schedulers.boundedElastic()),
+            file -> save(filePart, file).filterWhen(saved -> check.store(saved.hash(), saved.size())).flatMap(saved -> {
                 PutObjectRequest request = PutObjectRequest.builder()
                     .bucket(bucketName)
                     .key(key)
                     .contentType(contentType)
                     .build();
 
-                return Mono.fromFuture(s3Client.putObject(request, AsyncRequestBody.fromByteBuffer(byteBuffer)))
+                return Mono.fromFuture(s3Client.putObject(request, AsyncRequestBody.fromFile(file)))
                     .map(response -> {
                         String publicUrl = publicDomain.replaceAll("/+$", "") + "/" + key;
                         String mediaType = "FILE";
@@ -132,9 +136,43 @@ public class FileStorageService {
                         } else if (contentType.startsWith("video/")) {
                             mediaType = "VIDEO";
                         }
-                        return new FileUploadResponse(publicUrl, key, originalFilename, mediaType, size);
+                        return new FileUploadResponse(publicUrl, key, originalFilename, mediaType, saved.size());
                     });
+            }),
+            file -> Mono.fromCallable(() -> Files.deleteIfExists(file)).subscribeOn(Schedulers.boundedElastic())
+        );
+    }
+
+    private record Saved(long size, String hash) {}
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java has it
+        }
+    }
+
+    /** Writes the upload to the file. Stops as soon as it is too big. Empty when nothing was sent. */
+    private static Mono<Saved> save(FilePart filePart, Path file) {
+        AtomicLong received = new AtomicLong();
+        MessageDigest digest = sha256();
+        Flux<DataBuffer> content = filePart
+            .content()
+            .handle((buffer, sink) -> {
+                if (received.addAndGet(buffer.readableByteCount()) > MAX_UPLOAD_BYTES) {
+                    DataBufferUtils.release(buffer);
+                    sink.error(badUpload(org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE, "Files must be 50 MB or smaller."));
+                } else {
+                    try (DataBuffer.ByteBufferIterator parts = buffer.readableByteBuffers()) {
+                        parts.forEachRemaining(digest::update);
+                    }
+                    sink.next(buffer);
+                }
             });
+        return DataBufferUtils.write(content, file)
+            .then(Mono.fromSupplier(() -> new Saved(received.get(), HexFormat.of().formatHex(digest.digest()))))
+            .filter(saved -> saved.size() > 0);
     }
 
     public Mono<Void> deleteFile(String key) {

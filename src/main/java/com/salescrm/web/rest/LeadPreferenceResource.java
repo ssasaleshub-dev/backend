@@ -43,11 +43,15 @@ public class LeadPreferenceResource {
 
     private final LeadAccessService leadAccessService;
 
+    private final com.salescrm.service.LeadChangeLogService changeLog;
+
     public LeadPreferenceResource(
         LeadPreferenceService leadPreferenceService,
         LeadPreferenceRepository leadPreferenceRepository,
-        LeadAccessService leadAccessService
+        LeadAccessService leadAccessService,
+        com.salescrm.service.LeadChangeLogService changeLog
     ) {
+        this.changeLog = changeLog;
         this.leadPreferenceService = leadPreferenceService;
         this.leadPreferenceRepository = leadPreferenceRepository;
         this.leadAccessService = leadAccessService;
@@ -83,6 +87,13 @@ public class LeadPreferenceResource {
                     })
                     .then()
             );
+    }
+
+    /** The update, with a new responsible person noted in the lead's history. */
+    private Mono<LeadPreferenceDTO> tracked(Long id, Mono<LeadPreferenceDTO> update) {
+        return leadPreferenceRepository
+            .findById(id)
+            .flatMap(existing -> existing.getLeadId() == null ? update : changeLog.track(existing.getLeadId(), update));
     }
 
     /**
@@ -155,8 +166,7 @@ public class LeadPreferenceResource {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
                 }
 
-                return leadPreferenceService
-                    .update(leadPreferenceDTO)
+                return tracked(id, leadPreferenceService.update(leadPreferenceDTO))
                     .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
                     .map(result ->
                         ResponseEntity.ok()
@@ -197,7 +207,8 @@ public class LeadPreferenceResource {
                     return Mono.error(new BadRequestAlertException("Entity not found", ENTITY_NAME, "idnotfound"));
                 }
 
-                Mono<LeadPreferenceDTO> result = leadPreferenceService.partialUpdate(leadPreferenceDTO);
+                Mono<LeadPreferenceDTO> update = leadPreferenceService.partialUpdate(leadPreferenceDTO);
+                Mono<LeadPreferenceDTO> result = leadPreferenceDTO.getAssignedTo() == null ? update : tracked(id, update);
 
                 return result
                     .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))

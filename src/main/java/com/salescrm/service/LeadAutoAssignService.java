@@ -6,6 +6,7 @@ import com.salescrm.domain.User;
 import com.salescrm.repository.UserRepository;
 import com.salescrm.security.AuthoritiesConstants;
 import com.salescrm.security.LeadAccessScope;
+import com.salescrm.security.SecurityUtils;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -120,7 +121,11 @@ public class LeadAutoAssignService {
                                 .ifPresent(person -> byPerson.computeIfAbsent(person, k -> new ArrayList<>()).add(lead.getKey()))
                         );
                         return Flux.fromIterable(byPerson.entrySet())
-                            .concatMap(e -> Flux.fromIterable(e.getValue()).buffer(500).concatMap(ids -> move(ids, e.getKey())))
+                            .concatMap(e ->
+                                Flux.fromIterable(e.getValue())
+                                    .buffer(500)
+                                    .concatMap(ids -> move(ids, e.getKey()).flatMap(moved -> note(ids, login, e.getKey()).thenReturn(moved)))
+                            )
                             .reduce(0L, Long::sum);
                     })
             )
@@ -146,6 +151,38 @@ public class LeadAutoAssignService {
             .bind("ids", leadIds)
             .fetch()
             .rowsUpdated();
+    }
+
+    /**
+     * Each moved lead gets a line in its history. Not as "assignedTo" or "ASSIGNMENT": those mean that somebody chose
+     * the person by hand, and {@link #handOver} leaves such leads alone.
+     */
+    private Mono<Void> note(List<Long> leadIds, String from, String person) {
+        String name =
+            "COALESCE((SELECT NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), '') FROM jhi_user u" +
+            " WHERE LOWER(u.login) = LOWER(%1$s) LIMIT 1), %1$s)";
+        String old = "CAST(:from AS VARCHAR)";
+        String now = "CAST(:person AS VARCHAR)";
+        return SecurityUtils.getCurrentUserLogin()
+            .defaultIfEmpty("system")
+            .flatMap(by ->
+                db
+                    .sql(
+                        "INSERT INTO lead_activity (lead_id, user_name, action_type, summary, details, field_name, old_value, new_value, created_at)" +
+                        " SELECT l.id, :by, 'DATA_MODIFY', 'Responsible changed automatically', " +
+                        name.formatted(old) + " || ' to ' || " + name.formatted(now) +
+                        ", 'responsible', " + old + ", " + now + ", now() FROM lead l WHERE l.id IN (:ids)"
+                    )
+                    .bind("by", by)
+                    .bind("from", from)
+                    .bind("person", person)
+                    .bind("ids", leadIds)
+                    .then()
+            )
+            .onErrorResume(e -> {
+                LOG.warn("Moved leads are not in their history: {}", e.getMessage());
+                return Mono.empty();
+            });
     }
 
     private static List<String> peopleFor(String role, StaffList list) {

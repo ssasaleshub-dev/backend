@@ -143,6 +143,11 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
             );
     }
 
+    @Override
+    public Mono<LeadDetailedDTO> findForOverview(Long id) {
+        return leadRepository.findById(id).flatMap(this::enrichLead);
+    }
+
     private static java.time.Instant createdOf(LeadDetailedDTO lead) {
         return lead.getCreatedTime() != null ? lead.getCreatedTime() : lead.getCreatedAt();
     }

@@ -6,6 +6,7 @@ import com.salescrm.service.dto.CallLogDTO;
 import com.salescrm.service.dto.CallLogSyncRequest;
 import com.salescrm.service.util.LeadIdCrypto;
 import jakarta.validation.Valid;
+import java.time.Instant;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -92,6 +94,34 @@ public class CallLogResource {
                 filePartMono.flatMap(filePart -> callLogService.attachRecording(id, filePart, scope.getLogin(), scope.isAdmin()))
             )
             .map(ResponseEntity::ok);
+    }
+
+    /**
+     * {@code POST /api/leads/{id}/recordings} : A recording of this lead's number that a phone still had when the lead was
+     * opened there. 204 when it is already saved.
+     *
+     * @param endedAt when the recording ended, in milliseconds.
+     */
+    @PostMapping(value = "/leads/{id}/recordings", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ResponseEntity<CallLogDTO>> addFoundRecording(
+        @PathVariable("id") String id,
+        @RequestParam("endedAt") long endedAt,
+        @RequestParam(name = "duration", defaultValue = "0") int duration,
+        @RequestParam(name = "direction", required = false) String direction,
+        @RequestPart("file") Mono<FilePart> filePartMono
+    ) {
+        Long leadId = LeadIdCrypto.decrypt(id);
+        if (leadId == null) {
+            return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead not found"));
+        }
+        Instant ended = Instant.ofEpochMilli(Math.max(0, Math.min(endedAt, System.currentTimeMillis())));
+        var found = new CallLogService.FoundRecording(leadId, ended, Math.max(0, Math.min(duration, 86_400)), direction);
+        return leadAccessService
+            .checkLeadAccess(leadId)
+            .then(Mono.defer(leadAccessService::currentScope))
+            .flatMap(scope -> filePartMono.flatMap(filePart -> callLogService.addFoundRecording(found, filePart, scope.getLogin())))
+            .map(ResponseEntity::ok)
+            .defaultIfEmpty(ResponseEntity.noContent().build());
     }
 
     /**

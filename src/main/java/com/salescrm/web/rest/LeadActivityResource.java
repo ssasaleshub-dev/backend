@@ -4,6 +4,7 @@ import com.salescrm.domain.LeadActivity;
 import com.salescrm.security.SecurityUtils;
 import com.salescrm.service.LeadAccessService;
 import com.salescrm.service.LeadActivityService;
+import com.salescrm.service.LeadChangeLogService;
 import com.salescrm.service.dto.LeadActivityDTO;
 import com.salescrm.service.util.LeadIdCrypto;
 import org.slf4j.Logger;
@@ -29,7 +30,14 @@ public class LeadActivityResource {
 
     private final LeadAccessService leadAccessService;
 
-    public LeadActivityResource(LeadActivityService leadActivityService, LeadAccessService leadAccessService) {
+    private final LeadChangeLogService changeLog;
+
+    public LeadActivityResource(
+        LeadActivityService leadActivityService,
+        LeadAccessService leadAccessService,
+        LeadChangeLogService changeLog
+    ) {
+        this.changeLog = changeLog;
         this.leadActivityService = leadActivityService;
         this.leadAccessService = leadAccessService;
     }
@@ -84,7 +92,9 @@ public class LeadActivityResource {
             .then(SecurityUtils.getCurrentUserLogin().defaultIfEmpty("Counselor"))
             .flatMap(login -> {
                 leadActivityDTO.setUserName(login);
-                return leadActivityService.logActivity(leadActivityDTO);
+                return changeLog
+                    .replaceOwnNote(leadActivityDTO, login)
+                    .switchIfEmpty(Mono.defer(() -> leadActivityService.logActivity(leadActivityDTO)));
             })
             .map(result -> ResponseEntity.status(HttpStatus.CREATED).body(result));
     }

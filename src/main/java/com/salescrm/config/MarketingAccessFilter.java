@@ -54,6 +54,8 @@ class MarketingAccessFilter implements WebFilter {
         HttpMethod.GET,
         "/api/leads/detailed",
         "/api/leads/follow-ups",
+        "/api/leads/next-activities",
+        "/api/leads/*/overview",
         "/api/lead-people",
         "/api/support-staff",
         "/api/users",

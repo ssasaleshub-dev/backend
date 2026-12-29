@@ -2,6 +2,7 @@ package com.salescrm.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import com.salescrm.domain.CallLog;
@@ -16,7 +17,9 @@ import com.salescrm.service.FileStorageService;
 import com.salescrm.service.LeadActivityService;
 import com.salescrm.service.dto.CallLogDTO;
 import com.salescrm.service.dto.CallLogSyncRequest;
+import com.salescrm.service.CallLogService.FoundRecording;
 import com.salescrm.service.FileStorageService.FileUploadResponse;
+import com.salescrm.service.FileStorageService.UploadCheck;
 import com.salescrm.service.util.PhoneNormalizer;
 import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
@@ -191,16 +194,26 @@ class CallLogServiceImplTest {
 
     // ─────────────────────────── attachRecording ────────────────────────
 
+    /** The storage as the service sees it: asks the check first, then stores or not. */
+    private void storageGives(FileUploadResponse upload, String hash) {
+        when(fileStorageService.uploadFile(eq(filePart), eq("call-recordings"), any(UploadCheck.class))).thenAnswer(inv ->
+            inv.<UploadCheck>getArgument(2).store(hash, upload.fileSize()).flatMap(store -> store ? Mono.just(upload) : Mono.empty())
+        );
+    }
+
     @Test
     void attachRecording_success_uploadsAndUpdatesUrl() {
         CallLog callLog = callLog(10L, 101L, "+91999", "dev-r", "agent1");
         FileUploadResponse upload = new FileUploadResponse("https://r2.example.com/recording.mp3", "call-recordings/recording.mp3", "recording.mp3", "FILE", 102400L);
 
         when(callLogRepository.findById(10L)).thenReturn(Mono.just(callLog));
-        when(fileStorageService.uploadFile(filePart, "call-recordings")).thenReturn(Mono.just(upload));
+        storageGives(upload, "h1");
+        when(callLogRepository.findByRecordingHash("h1")).thenReturn(Flux.just(callLog));
         when(callLogRepository.save(any())).thenAnswer(inv -> savedWith(inv.getArgument(0), 10L));
 
         CallLogDTO result = callLogService.attachRecording(10L, filePart, "agent1", false).block();
+        assertThat(callLog.getRecordingHash()).isEqualTo("h1");
+        verify(callLogRepository, never()).delete(any());
 
         assertThat(result.getRecordingUrl()).isEqualTo("https://r2.example.com/recording.mp3");
         assertThat(result.getRecordingKey()).isEqualTo("call-recordings/recording.mp3");
@@ -222,11 +235,160 @@ class CallLogServiceImplTest {
         FileUploadResponse upload = new FileUploadResponse("https://r2.example.com/rec2.mp3", "call-recordings/rec2.mp3", "rec2.mp3", "FILE", 50000L);
 
         when(callLogRepository.findById(10L)).thenReturn(Mono.just(callLog));
-        when(fileStorageService.uploadFile(filePart, "call-recordings")).thenReturn(Mono.just(upload));
+        storageGives(upload, "h2");
+        when(callLogRepository.findByRecordingHash("h2")).thenReturn(Flux.empty());
         when(callLogRepository.save(any())).thenAnswer(inv -> savedWith(inv.getArgument(0), 10L));
 
         CallLogDTO result = callLogService.attachRecording(10L, filePart, "admin-user", true).block();
         assertThat(result.getRecordingUrl()).contains("rec2.mp3");
+    }
+
+    @Test
+    void attachRecording_keepsAnOutcomeSavedDuringTheUpload() {
+        CallLog before = callLog(10L, 101L, "+91999", "dev-r", "agent1");
+        CallLog during = callLog(10L, 101L, "+91999", "dev-r", "agent1");
+        during.setStatus("BUSY");
+        during.setNotes("Call back at 5");
+        when(callLogRepository.findById(10L)).thenReturn(Mono.just(before), Mono.just(during));
+        storageGives(new FileUploadResponse("u", "k", "r.mp3", "FILE", 5L), "h3");
+        when(callLogRepository.findByRecordingHash("h3")).thenReturn(Flux.empty());
+        when(callLogRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+        CallLogDTO result = callLogService.attachRecording(10L, filePart, "agent1", false).block();
+
+        assertThat(result.getStatus()).isEqualTo("BUSY");
+        assertThat(result.getNotes()).isEqualTo("Call back at 5");
+        assertThat(result.getRecordingUrl()).isEqualTo("u");
+    }
+
+    @Test
+    void attachRecording_replacesTheEntryMadeFromTheSameRecordingOnly() {
+        CallLog call = callLog(10L, 101L, "+91999", "dev-r", "agent1");
+        CallLog copy = withRecording(callLog(11L, 101L, "+91999", "recording-h4", "agent1"), "copy-key", "h4");
+        CallLog otherLead = withRecording(callLog(12L, 202L, "+91999", "recording-h4", "agent1"), "other-key", "h4");
+        CallLog realCall = withRecording(callLog(13L, 101L, "+91999", "dev-z", "agent1"), "real-key", "h4");
+        when(callLogRepository.findById(10L)).thenReturn(Mono.just(call));
+        storageGives(new FileUploadResponse("u", "k", "r.mp3", "FILE", 5L), "h4");
+        when(callLogRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(callLogRepository.findByRecordingHash("h4")).thenReturn(Flux.just(call, copy, otherLead, realCall));
+        when(callLogRepository.delete(copy)).thenReturn(Mono.empty());
+        when(fileStorageService.deleteFile("copy-key")).thenReturn(Mono.empty());
+
+        callLogService.attachRecording(10L, filePart, "agent1", false).block();
+
+        verify(callLogRepository, times(1)).delete(any());
+        verify(fileStorageService, times(1)).deleteFile(any());
+    }
+
+    // ─────────────────────────── addFoundRecording ──────────────────────
+
+    private static final Instant ENDED = Instant.parse("2026-12-20T10:00:00Z");
+    private static final String NAME = "Call recording 98765 43210_20261220.m4a";
+
+    private static CallLog withRecording(CallLog c, String key, String hash) {
+        c.setRecordingUrl("https://r2.example.com/" + key);
+        c.setRecordingKey(key);
+        c.setRecordingHash(hash);
+        return c;
+    }
+
+    private static CallLog callEnding(long id, Instant ended, int seconds, String agent) {
+        CallLog c = callLog(id, 101L, "+919876543210", "dev-" + id, agent);
+        c.setEndedAt(ended);
+        c.setDurationSeconds(seconds);
+        return c;
+    }
+
+    /** What the server answers for a recording of 300 s that ended at ENDED, when the lead already has these calls. */
+    private CallLogDTO found(String fileName, CallLog... calls) {
+        when(filePart.filename()).thenReturn(fileName);
+        when(leadRepository.findById(101L)).thenReturn(Mono.just(lead(101L, 55L)));
+        when(customerRepository.findById(55L)).thenReturn(Mono.just(customer(55L, "+919876543210")));
+        lenient()
+            .doAnswer(inv ->
+                inv
+                    .<UploadCheck>getArgument(2)
+                    .store("hash", 5000L)
+                    .flatMap(store -> store ? Mono.just(new FileUploadResponse("u", "k", fileName, "FILE", 5000L)) : Mono.empty())
+            )
+            .when(fileStorageService)
+            .uploadFile(eq(filePart), eq("call-recordings"), any(UploadCheck.class));
+        lenient().when(callLogRepository.findByRecordingHash("hash")).thenReturn(Flux.just(calls).filter(c -> "hash".equals(c.getRecordingHash())));
+        lenient().when(callLogRepository.findByLeadIdOrderByEndedAtDesc(101L)).thenReturn(Flux.just(calls));
+        lenient().doAnswer(inv -> Flux.just(calls).filter(c -> c.getId().equals(inv.getArgument(0))).next()).when(callLogRepository).findById(any(Long.class));
+        lenient().doAnswer(inv -> Mono.just(inv.getArgument(0))).when(callLogRepository).save(any());
+        lenient().when(userRepository.findOneByLogin("agent1")).thenReturn(Mono.just(user("agent1", "Agent", "One")));
+        lenient().when(leadActivityService.logActivity(any())).thenReturn(Mono.empty());
+        return callLogService.addFoundRecording(new FoundRecording(101L, ENDED, 300, null), filePart, "Agent1").block();
+    }
+
+    @Test
+    void found_withoutACall_isANewEntryOfThisLead() {
+        CallLogDTO saved = found(NAME, callEnding(1L, ENDED.minusSeconds(900), 60, "agent1"));
+
+        assertThat(saved.getId()).isNull(); // new
+        assertThat(saved.getLeadId()).isEqualTo(101L);
+        assertThat(saved.getCustomerId()).isEqualTo(55L);
+        assertThat(saved.getDirection()).isEqualTo("UNKNOWN");
+        assertThat(saved.getStatus()).isEqualTo("CONNECTED");
+        assertThat(saved.getStartedAt()).isEqualTo(ENDED.minusSeconds(300));
+        assertThat(saved.getEndedAt()).isEqualTo(ENDED);
+        assertThat(saved.getAgentName()).isEqualTo("Agent One");
+        assertThat(saved.getRecordingUrl()).isEqualTo("u");
+        assertThat(saved.getDeviceCallId()).isEqualTo("recording-hash");
+        verify(leadActivityService).logActivity(argThat(a -> "Call recording added (5m 00s)".equals(a.getSummary())));
+    }
+
+    @Test
+    void found_goesToTheNearestCallOfThisPersonThatHasNoRecording() {
+        CallLogDTO saved = found(
+            NAME,
+            callEnding(1L, ENDED.plusSeconds(30), 200, "agent1"),
+            callEnding(2L, ENDED.minusSeconds(3), 297, "agent1"),
+            callEnding(3L, ENDED, 300, "someone-else"),
+            callEnding(4L, ENDED, 0, "agent1")
+        );
+
+        assertThat(saved.getId()).isEqualTo(2L);
+        assertThat(saved.getDirection()).isEqualTo("OUTGOING");
+        assertThat(saved.getRecordingUrl()).isEqualTo("u");
+        verify(leadActivityService, never()).logActivity(any());
+    }
+
+    @Test
+    void found_sameContent_evenRenamed_isNotSavedAgain() {
+        assertThat(found("renamed 9876543210.mp3", withRecording(callEnding(1L, ENDED, 300, "agent1"), "key", "hash"))).isNull();
+        verify(callLogRepository, never()).save(any());
+    }
+
+    @Test
+    void found_savedBeforeHashes_isKnownByNameAndSize() {
+        CallLog old = withRecording(callEnding(1L, ENDED.minusSeconds(5000), 300, "agent1"), "key", null);
+        old.setRecordingFileName(NAME);
+        old.setRecordingSize(5000L);
+        assertThat(found(NAME, old)).isNull();
+
+        old.setRecordingSize(4999L);
+        assertThat(found(NAME, old)).isNotNull();
+    }
+
+    @Test
+    void found_deletedByAnAdmin_doesNotComeBack() {
+        CallLog deleted = callEnding(1L, ENDED, 300, "agent1");
+        deleted.setRecordingHash("hash");
+        assertThat(found(NAME, deleted)).isNull();
+
+        deleted.setRecordingHash("deleted"); // the recording was saved before hashes were kept
+        assertThat(found(NAME, deleted)).isNull();
+        verify(callLogRepository, never()).save(any());
+    }
+
+    @Test
+    void found_ofAnotherNumber_isRefusedBeforeItIsStored() {
+        for (String name : new String[] { "Somebody_20261220100000.m4a", "Call 9876500000.m4a" }) {
+            assertThat(Assertions.assertThrows(ResponseStatusException.class, () -> found(name)).getStatusCode().value()).isEqualTo(400);
+        }
+        verifyNoInteractions(fileStorageService);
     }
 
     @Test
@@ -259,6 +421,7 @@ class CallLogServiceImplTest {
         assertThat(result.getRecordingKey()).isNull();
         assertThat(result.getRecordingFileName()).isNull();
         assertThat(result.getRecordingSize()).isNull();
+        assertThat(callLog.getRecordingHash()).isEqualTo("deleted");
     }
 
     @Test

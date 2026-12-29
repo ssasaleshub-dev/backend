@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Tells whether a recording is already saved. Recordings saved before this stay empty. -->
+    <changeSet id="20261231000000-1" author="salescrm">
+        <sql>ALTER TABLE call_log ADD COLUMN recording_hash VARCHAR(64);</sql>
+        <sql>CREATE INDEX idx_call_log_recording_hash ON call_log (recording_hash);</sql>
+        <rollback>
+            <sql>ALTER TABLE call_log DROP COLUMN recording_hash;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
