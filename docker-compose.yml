@@ -50,6 +50,7 @@ services:
       META_CAPI_2_PAGE_IDS: "${META_CAPI_2_PAGE_IDS:-}"
       META_CAPI_2_DATASET_ID: "${META_CAPI_2_DATASET_ID:-}"
       META_CAPI_2_ACCESS_TOKEN: "${META_CAPI_2_ACCESS_TOKEN:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
     ports:
       - "8080:8080"
     healthcheck:
