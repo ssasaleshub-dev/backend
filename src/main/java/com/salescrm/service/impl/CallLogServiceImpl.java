@@ -15,6 +15,7 @@ import com.salescrm.service.dto.CallLogSyncRequest;
 import com.salescrm.service.dto.LeadActivityDTO;
 import com.salescrm.service.util.LeadIdCrypto;
 import com.salescrm.service.util.PhoneNormalizer;
+import com.salescrm.service.util.RecordingNames;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +49,8 @@ public class CallLogServiceImpl implements CallLogService {
 
     /** Starts the device call id of an entry made from a recording alone. */
     private static final String FOUND = "recording-";
+    /** Dialled at once after the tap on Call, or with its number in the phone's call log; other calls may have been with somebody else. */
+    private static final Pattern SURELY_THIS_NUMBER = Pattern.compile("android-(direct|call)-");
 
     private final CallLogRepository callLogRepository;
     private final CustomerRepository customerRepository;
@@ -207,10 +211,9 @@ public class CallLogServiceImpl implements CallLogService {
             .flatMap(lead -> Mono.justOrEmpty(lead.getCustomerId()))
             .flatMap(customerRepository::findById)
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead not found")))
+            .filterWhen(customer -> isOfLead(filePart.filename(), customer, found.leadId(), login))
+            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "The recording is not of this lead's number")))
             .flatMap(customer -> {
-                if (!namesNumber(filePart.filename(), customer.getPhoneNumber())) {
-                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "The recording is not of this lead's number"));
-                }
                 AtomicReference<String> hash = new AtomicReference<>();
                 AtomicReference<Long> callId = new AtomicReference<>();
                 return fileStorageService
@@ -262,7 +265,18 @@ public class CallLogServiceImpl implements CallLogService {
         return call;
     }
 
-    /** Phones put the number of the call in the name of the recording. */
+    /** By the number in its name, or by the contact's name when a call this person made to the lead was recorded under it. */
+    private Mono<Boolean> isOfLead(String fileName, Customer customer, Long leadId, String login) {
+        if (namesNumber(fileName, customer.getPhoneNumber())) return Mono.just(true);
+        String contact = RecordingNames.contactOf(fileName);
+        if (contact == null) return Mono.just(false);
+        return callLogRepository
+            .findByLeadIdOrderByEndedAtDesc(leadId)
+            .filter(call -> login.equalsIgnoreCase(call.getAgentLogin()))
+            .filter(call -> call.getDeviceCallId() != null && SURELY_THIS_NUMBER.matcher(call.getDeviceCallId()).lookingAt())
+            .any(call -> contact.equals(RecordingNames.contactOf(call.getRecordingFileName())));
+    }
+
     private static boolean namesNumber(String fileName, String phoneNumber) {
         String digits = phoneNumber == null ? "" : phoneNumber.replaceAll("[^0-9]", "");
         String number = digits.substring(Math.max(0, digits.length() - 10));

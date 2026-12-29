@@ -392,6 +392,32 @@ class CallLogServiceImplTest {
     }
 
     @Test
+    void found_underTheContactsName_isKnownByARecordedCallOfThisPersonToTheLead() {
+        String incoming = "Call Anna Example😎_261220_152500.m4a";
+        CallLog made = withRecording(callEnding(1L, ENDED.minusSeconds(5000), 300, "agent1"), "key", "other");
+        made.setRecordingFileName("Call Anna Example😎_261220_130500.m4a");
+        made.setDeviceCallId("android-direct-1");
+        assertThat(found(incoming, made)).isNotNull();
+
+        assertThatIsRefused(() -> found("Call Another Example_261220_152500.m4a", made));
+        assertThatIsRefused(() -> found("Call_261220_152500.m4a", made));
+
+        made.setAgentLogin("someone-else"); // their phone may have another person under this name
+        assertThatIsRefused(() -> found(incoming, made));
+
+        made.setAgentLogin("agent1");
+        // Found by its name alone, or dialled long after the tap on Call and so perhaps with somebody else
+        for (String notSure : new String[] { "recording-other", "android-fallback-1", null }) {
+            made.setDeviceCallId(notSure);
+            assertThatIsRefused(() -> found(incoming, made));
+        }
+    }
+
+    private static void assertThatIsRefused(org.junit.jupiter.api.function.Executable upload) {
+        assertThat(Assertions.assertThrows(ResponseStatusException.class, upload).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
     void attachRecording_callLogNotFound_throwsIllegalArgument() {
         when(callLogRepository.findById(999L)).thenReturn(Mono.empty());
 
