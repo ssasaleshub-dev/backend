@@ -4,8 +4,12 @@ import com.salescrm.service.client.GroqClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -29,12 +33,26 @@ public class CallTranscriptService {
     /** What the free plan takes at once: half an hour of audio, 25 MB. A longer call would be refused again and again. */
     private static final int MAX_SECONDS = 1800;
     private static final long MAX_BYTES = 25L * 1024 * 1024;
+    /** Of call_log c */
+    private static final String FIRST_STATE =
+        "CASE WHEN c.recording_url ~* '[.](flac|mp3|mp4|mpeg|mpga|m4a|ogg|wav|webm)$' " +
+        "AND coalesce(c.duration_seconds, 0) <= " +
+        MAX_SECONDS +
+        " AND coalesce(c.recording_size, 0) <= " +
+        MAX_BYTES +
+        " THEN 'WAITING' ELSE 'SKIPPED' END ";
 
     /** One call: when it ended, who called and what was said, in English. */
     public record CallText(Long callId, Instant endedAt, String agentName, String text) {}
 
-    /** waiting: a call of the last minutes gets its text soon. */
-    public record CallTexts(List<CallText> texts, boolean waiting) {}
+    /**
+     * waiting: a call of the last minutes gets its text soon.
+     * states: of every recording. NONE, WAITING, LIMIT (Groq takes no more for now), RETRY (went wrong, tried again later),
+     * DONE, EMPTY (nobody spoke), SKIPPED (Groq cannot take this file) or FAILED. Null when they cannot be read.
+     */
+    public record CallTexts(List<CallText> texts, boolean waiting, Map<Long, String> states) {}
+
+    private record Row(CallText call, String state, boolean recent) {}
 
     private record Waiting(Long callId, String url, String spoken, int tries) {}
 
@@ -43,6 +61,8 @@ public class CallTranscriptService {
     private final TransactionalOperator transaction;
     private final AtomicBoolean working = new AtomicBoolean();
     private final AtomicInteger readers = new AtomicInteger();
+    /** Calls whose text somebody asked for with the button */
+    private final Queue<Long> asked = new ConcurrentLinkedQueue<>();
     private volatile Instant pausedUntil = Instant.EPOCH;
 
     public CallTranscriptService(DatabaseClient db, GroqClient groq, ReactiveTransactionManager transactions) {
@@ -53,63 +73,101 @@ public class CallTranscriptService {
 
     @Scheduled(fixedDelayString = "${application.groq.pause-ms:60000}", initialDelayString = "${application.groq.pause-ms:60000}")
     public void run() {
-        if (!groq.isOn() || Instant.now().isBefore(pausedUntil) || !working.compareAndSet(false, true)) return;
-        workOnce()
-            .doFinally(end -> working.set(false))
+        boolean paused = asked.isEmpty() && Instant.now().isBefore(pausedUntil);
+        if (!groq.isOn() || paused || !working.compareAndSet(false, true)) return;
+        workOnce(asked.poll())
+            .doFinally(end -> {
+                working.set(false);
+                if (!asked.isEmpty()) run();
+            })
             .subscribe(done -> {}, e -> LOG.warn("Call texts: this run failed: {}", e.getMessage()));
     }
 
-    Mono<Void> workOnce() {
-        return queueNewRecordings().then(Mono.defer(this::next)).flatMap(call -> write(call).onErrorResume(e -> later(call, e)));
+    private Mono<Void> workOnce(Long askedCall) {
+        Mono<Waiting> call = askedCall != null ? waiting(askedCall) : queueNewRecordings().then(Mono.defer(() -> waiting(null)));
+        return call.flatMap(c -> write(c).onErrorResume(e -> later(c, e)));
+    }
+
+    /** The texts of a lead's calls, newest first. */
+    public Mono<CallTexts> textsOf(Long leadId) {
+        return quick(readTexts(leadId), new CallTexts(List.of(), groq.isOn(), null));
+    }
+
+    /** Somebody pressed the button: this call goes first and at once, also an old one. The answer is its state, or OFF or ERROR. */
+    public Mono<String> ask(Long leadId, Long callId) {
+        if (!groq.isOn()) return Mono.just("OFF");
+        Mono<String> queue = db
+            .sql(
+                "INSERT INTO call_transcript (call_log_id, state) SELECT c.id, " +
+                FIRST_STATE +
+                "FROM call_log c WHERE c.id = :call AND c.lead_id = :lead AND c.recording_url IS NOT NULL " +
+                "ON CONFLICT (call_log_id) DO UPDATE SET state = CASE WHEN call_transcript.state = 'DONE' THEN 'DONE' ELSE EXCLUDED.state END, " +
+                "spoken = NULLIF(call_transcript.spoken, ''), tries = 0, next_try_at = now(), created_at = now() RETURNING state"
+            )
+            .bind("call", callId)
+            .bind("lead", leadId)
+            .map(row -> row.get("state", String.class))
+            .one()
+            .defaultIfEmpty("NONE");
+        return quick(queue, "ERROR")
+            .doOnNext(state -> {
+                if (!"WAITING".equals(state)) return;
+                if (!asked.contains(callId)) asked.add(callId);
+                run();
+            });
     }
 
     /**
-     * The texts of a lead's calls, newest first. None for now when they cannot be read: the database itself stops the
-     * question after a second, and only a few are asked at once, so the rest of the server never waits for them.
+     * For the questions of a page: the database itself stops them after a second, and only a few are asked at once, so the
+     * rest of the server never waits for them. When one cannot be answered, the page gets the other answer.
      */
-    public Mono<CallTexts> textsOf(Long leadId) {
+    private <T> Mono<T> quick(Mono<T> question, T otherwise) {
         return Mono.defer(() -> {
-            CallTexts notNow = new CallTexts(List.of(), groq.isOn());
             if (readers.incrementAndGet() > MAX_READERS) {
                 readers.decrementAndGet();
-                return Mono.just(notNow);
+                return Mono.just(otherwise);
             }
-            Mono<CallTexts> read = db
-                .sql("SET LOCAL statement_timeout = 1000")
-                .then()
-                .then(Mono.defer(() -> readTexts(leadId)));
             return transaction
-                .transactional(read)
+                .transactional(db.sql("SET LOCAL statement_timeout = 1000").then().then(question))
                 .doFinally(end -> readers.decrementAndGet())
                 .onErrorResume(e -> {
-                    LOG.warn("The call texts of lead {} cannot be read: {}", leadId, e.getMessage());
-                    return Mono.just(notNow);
+                    LOG.warn("The call texts cannot be read: {}", e.getMessage());
+                    return Mono.just(otherwise);
                 });
         });
     }
 
-    /** With the calls of the last minutes that have no text yet, to know if one is on its way. */
     private Mono<CallTexts> readTexts(Long leadId) {
         return db
             .sql(
-                "SELECT c.id, c.ended_at AT TIME ZONE 'UTC' AS ended_at, COALESCE(NULLIF(c.agent_name, ''), c.agent_login) AS agent, t.english " +
+                "SELECT c.id, c.ended_at AT TIME ZONE 'UTC' AS ended_at, COALESCE(NULLIF(c.agent_name, ''), c.agent_login) AS agent, t.english, " +
+                "CASE WHEN t.state IS NULL THEN 'NONE' WHEN t.state <> 'WAITING' OR t.next_try_at <= now() THEN t.state " +
+                "WHEN t.tries > 0 THEN 'RETRY' ELSE 'LIMIT' END AS state, " +
+                "COALESCE(t.state, 'WAITING') = 'WAITING' AND c.ended_at AT TIME ZONE 'UTC' > now() - INTERVAL '20 minutes' AS recent " +
                 "FROM call_log c LEFT JOIN call_transcript t ON t.call_log_id = c.id " +
-                "WHERE c.lead_id = :lead AND c.recording_url IS NOT NULL AND (t.english IS NOT NULL OR " +
-                "(c.ended_at AT TIME ZONE 'UTC' > now() - INTERVAL '20 minutes' AND COALESCE(t.state, 'WAITING') = 'WAITING')) ORDER BY c.ended_at DESC, c.id DESC"
+                "WHERE c.lead_id = :lead AND c.recording_url IS NOT NULL ORDER BY c.ended_at DESC, c.id DESC"
             )
             .bind("lead", leadId)
             .map(row ->
-                new CallText(
-                    row.get("id", Long.class),
-                    row.get("ended_at", Instant.class),
-                    row.get("agent", String.class),
-                    row.get("english", String.class)
+                new Row(
+                    new CallText(
+                        row.get("id", Long.class),
+                        row.get("ended_at", Instant.class),
+                        row.get("agent", String.class),
+                        row.get("english", String.class)
+                    ),
+                    row.get("state", String.class),
+                    Boolean.TRUE.equals(row.get("recent", Boolean.class))
                 )
             )
             .all()
             .collectList()
-            .map(all ->
-                new CallTexts(all.stream().filter(c -> c.text() != null).toList(), groq.isOn() && all.stream().anyMatch(c -> c.text() == null))
+            .map(rows ->
+                new CallTexts(
+                    rows.stream().map(Row::call).filter(c -> c.text() != null).toList(),
+                    groq.isOn() && rows.stream().anyMatch(Row::recent),
+                    rows.stream().collect(Collectors.toMap(r -> r.call().callId(), Row::state))
+                )
             );
     }
 
@@ -117,14 +175,11 @@ public class CallTranscriptService {
     private Mono<Void> queueNewRecordings() {
         Mono<Void> add = db
             .sql(
-                "INSERT INTO call_transcript (call_log_id, state) " +
-                "SELECT c.id, CASE WHEN c.recording_url ~* '[.](flac|mp3|mp4|mpeg|mpga|m4a|ogg|wav|webm)$' " +
-                "AND coalesce(c.duration_seconds, 0) <= :seconds AND coalesce(c.recording_size, 0) <= :bytes THEN 'WAITING' ELSE 'SKIPPED' END " +
+                "INSERT INTO call_transcript (call_log_id, state) SELECT c.id, " +
+                FIRST_STATE +
                 "FROM call_log c WHERE c.recording_url IS NOT NULL AND c.lead_id IS NOT NULL AND c.ended_at AT TIME ZONE 'UTC' > now() - INTERVAL '3 days' " +
                 "AND NOT EXISTS (SELECT 1 FROM call_transcript t WHERE t.call_log_id = c.id) ON CONFLICT DO NOTHING"
             )
-            .bind("seconds", MAX_SECONDS)
-            .bind("bytes", MAX_BYTES)
             .then();
         Mono<Void> removeDeleted = db
             .sql("DELETE FROM call_transcript t USING call_log c WHERE c.id = t.call_log_id AND c.recording_url IS NULL")
@@ -135,12 +190,13 @@ public class CallTranscriptService {
         return add.then(removeDeleted).then(giveUp);
     }
 
-    /** A call that only needs its English first, then the newest: older ones wait when the free limit is used up. */
-    private Mono<Waiting> next() {
+    /** This call, or else the next: one that only needs its English first, then the newest. Older ones wait when the free limit is used up. */
+    private Mono<Waiting> waiting(Long callId) {
         return db
             .sql(
                 "SELECT t.call_log_id, c.recording_url, t.spoken, t.tries FROM call_transcript t JOIN call_log c ON c.id = t.call_log_id " +
                 "WHERE t.state = 'WAITING' AND t.next_try_at <= now() AND c.recording_url IS NOT NULL " +
+                (callId == null ? "" : "AND t.call_log_id = " + callId + " ") +
                 "ORDER BY (t.spoken IS NULL), c.ended_at DESC, t.call_log_id DESC LIMIT 1"
             )
             .map(row ->
