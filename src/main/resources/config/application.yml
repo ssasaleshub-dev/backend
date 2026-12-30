@@ -225,7 +225,10 @@ application:
         page-access-token: "${FB_TEAM2_PAGE_ACCESS_TOKEN:EAAVWD7doq7EBTDoCKFTu7qaD6AZBdBIFVzmy9nyvNV0vyPJJIoZAwboVAZBdqpugRaVRtjxESHlMOI7YJ3hK9jqZAH5o0ypz5BIpMWBYgq9D1dwLJ36vLqlJ5C1Snqp2cFZAjuAp74NEKkt5mPJkDDUTQ4asq4ZB3SNpe6JK7AqLUMhEqQja9ZBZCxgrZBTOP0cTaN9IZD}"
         allowed-campaign-ids: []
         allowed-form-ids: []
-  # Writes call recordings down as text. Off until the key is set.
+  # Writes call recordings down as text with our own program beside the CRM (folder call-text). Used while it answers.
+  call-text:
+    url: "${CALL_TEXT_URL:http://call-text:8000}"
+  # The same with Groq, for what our own program could not do. Off until the key is set.
   groq:
     api-key: "${GROQ_API_KEY:}"
     base-url: "${GROQ_BASE_URL:https://api.groq.com/openai/v1}"

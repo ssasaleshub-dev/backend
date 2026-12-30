@@ -1,6 +1,7 @@
 package com.salescrm.service;
 
 import com.salescrm.service.client.GroqClient;
+import com.salescrm.service.client.OwnCallTextClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -21,7 +22,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Writes down what was said in recorded calls, in English. Works by itself in the background, one call a minute, and only
- * reads the calls: saving or showing a call never waits for it. Does nothing until Groq has a key.
+ * reads the calls: saving or showing a call never waits for it. Our own program does it while it is there; Groq, when it
+ * has a key, does the calls that our own program could not. Does nothing without both.
  */
 @Service
 public class CallTranscriptService {
@@ -30,17 +32,12 @@ public class CallTranscriptService {
     private static final int MAX_TRIES = 4;
     /** Database connections that reading the texts may use at once; the rest stay free for everything else. */
     private static final int MAX_READERS = 4;
-    /** What the free plan takes at once: half an hour of audio, 25 MB. A longer call would be refused again and again. */
-    private static final int MAX_SECONDS = 1800;
-    private static final long MAX_BYTES = 25L * 1024 * 1024;
-    /** Of call_log c */
-    private static final String FIRST_STATE =
-        "CASE WHEN c.recording_url ~* '[.](flac|mp3|mp4|mpeg|mpga|m4a|ogg|wav|webm)$' " +
-        "AND coalesce(c.duration_seconds, 0) <= " +
-        MAX_SECONDS +
-        " AND coalesce(c.recording_size, 0) <= " +
-        MAX_BYTES +
-        " THEN 'WAITING' ELSE 'SKIPPED' END ";
+    /** What Groq's free plan takes at once: half an hour of audio, 25 MB. A longer call would be refused again and again. */
+    private static final int GROQ_SECONDS = 1800;
+    private static final long GROQ_BYTES = 25L * 1024 * 1024;
+    /** What our own program takes; the app does not send bigger recordings. */
+    private static final int OWN_SECONDS = 3600;
+    private static final long OWN_BYTES = 50L * 1024 * 1024;
 
     /** One call: when it ended, who called and what was said, in English. edited: corrected by hand. */
     public record CallText(Long callId, Instant endedAt, String agentName, String text, boolean edited) {}
@@ -48,17 +45,18 @@ public class CallTranscriptService {
     /**
      * waiting: a call of the last minutes gets its text soon.
      * states: of every recording. NONE, WAITING, LIMIT (Groq takes no more for now), RETRY (went wrong, tried again later),
-     * DONE, EMPTY (nobody spoke), DELETED (by hand; only the button brings it back), SKIPPED (Groq cannot take this file) or
+     * DONE, EMPTY (nobody spoke), DELETED (by hand; only the button brings it back), SKIPPED (this file cannot be written down) or
      * FAILED. Null when they cannot be read.
      */
     public record CallTexts(List<CallText> texts, boolean waiting, Map<Long, String> states) {}
 
     private record Row(CallText call, String state, boolean recent) {}
 
-    private record Waiting(Long callId, String url, String spoken, int tries) {}
+    private record Waiting(Long callId, String url, String spoken, int tries, boolean fitsGroq) {}
 
     private final DatabaseClient db;
     private final GroqClient groq;
+    private final OwnCallTextClient own;
     private final TransactionalOperator transaction;
     private final AtomicBoolean working = new AtomicBoolean();
     private final AtomicInteger readers = new AtomicInteger();
@@ -66,22 +64,44 @@ public class CallTranscriptService {
     private final Queue<Long> asked = new ConcurrentLinkedQueue<>();
     private volatile Instant pausedUntil = Instant.EPOCH;
 
-    public CallTranscriptService(DatabaseClient db, GroqClient groq, ReactiveTransactionManager transactions) {
+    public CallTranscriptService(DatabaseClient db, GroqClient groq, OwnCallTextClient own, ReactiveTransactionManager transactions) {
         this.db = db;
         this.groq = groq;
+        this.own = own;
         this.transaction = TransactionalOperator.create(transactions);
     }
 
     @Scheduled(fixedDelayString = "${application.groq.pause-ms:60000}", initialDelayString = "${application.groq.pause-ms:60000}")
     public void run() {
-        boolean paused = asked.isEmpty() && Instant.now().isBefore(pausedUntil);
-        if (!groq.isOn() || paused || !working.compareAndSet(false, true)) return;
-        workOnce(asked.poll())
+        if (!working.compareAndSet(false, true)) return;
+        own
+            .check()
+            .flatMap(up -> {
+                if (!isOn()) asked.clear();
+                boolean paused = !up && asked.isEmpty() && Instant.now().isBefore(pausedUntil);
+                return isOn() && !paused ? workOnce(asked.poll()) : Mono.empty();
+            })
             .doFinally(end -> {
                 working.set(false);
                 if (!asked.isEmpty()) run();
             })
             .subscribe(done -> {}, e -> LOG.warn("Call texts: this run failed: {}", e.getMessage()));
+    }
+
+    private boolean isOn() {
+        return groq.isOn() || own.isUp();
+    }
+
+    /** Of call_log c */
+    private String firstState() {
+        return (
+            "CASE WHEN c.recording_url ~* '[.](flac|mp3|mp4|mpeg|mpga|m4a|ogg|wav|webm)$' " +
+            "AND coalesce(c.duration_seconds, 0) <= " +
+            (own.isUp() ? OWN_SECONDS : GROQ_SECONDS) +
+            " AND coalesce(c.recording_size, 0) <= " +
+            (own.isUp() ? OWN_BYTES : GROQ_BYTES) +
+            " THEN 'WAITING' ELSE 'SKIPPED' END "
+        );
     }
 
     private Mono<Void> workOnce(Long askedCall) {
@@ -91,16 +111,16 @@ public class CallTranscriptService {
 
     /** The texts of a lead's calls, newest first. */
     public Mono<CallTexts> textsOf(Long leadId) {
-        return quick(readTexts(leadId), new CallTexts(List.of(), groq.isOn(), null));
+        return quick(readTexts(leadId), new CallTexts(List.of(), isOn(), null));
     }
 
     /** Somebody pressed the button: this call goes first and at once, also an old one. The answer is its state, or OFF or ERROR. */
     public Mono<String> ask(Long leadId, Long callId) {
-        if (!groq.isOn()) return Mono.just("OFF");
+        if (!isOn()) return Mono.just("OFF");
         Mono<String> queue = db
             .sql(
                 "INSERT INTO call_transcript (call_log_id, state) SELECT c.id, " +
-                FIRST_STATE +
+                firstState() +
                 "FROM call_log c WHERE c.id = :call AND c.lead_id = :lead AND c.recording_url IS NOT NULL " +
                 "ON CONFLICT (call_log_id) DO UPDATE SET state = CASE WHEN call_transcript.state = 'DONE' THEN 'DONE' ELSE EXCLUDED.state END, " +
                 "spoken = NULLIF(call_transcript.spoken, ''), tries = 0, next_try_at = now(), created_at = now() RETURNING state"
@@ -193,7 +213,7 @@ public class CallTranscriptService {
             .map(rows ->
                 new CallTexts(
                     rows.stream().map(Row::call).filter(c -> c.text() != null).toList(),
-                    groq.isOn() && rows.stream().anyMatch(Row::recent),
+                    isOn() && rows.stream().anyMatch(Row::recent),
                     rows.stream().collect(Collectors.toMap(r -> r.call().callId(), Row::state))
                 )
             );
@@ -204,7 +224,7 @@ public class CallTranscriptService {
         Mono<Void> add = db
             .sql(
                 "INSERT INTO call_transcript (call_log_id, state) SELECT c.id, " +
-                FIRST_STATE +
+                firstState() +
                 "FROM call_log c WHERE c.recording_url IS NOT NULL AND c.lead_id IS NOT NULL AND c.ended_at AT TIME ZONE 'UTC' > now() - INTERVAL '3 days' " +
                 "AND NOT EXISTS (SELECT 1 FROM call_transcript t WHERE t.call_log_id = c.id) ON CONFLICT DO NOTHING"
             )
@@ -222,7 +242,11 @@ public class CallTranscriptService {
     private Mono<Waiting> waiting(Long callId) {
         return db
             .sql(
-                "SELECT t.call_log_id, c.recording_url, t.spoken, t.tries FROM call_transcript t JOIN call_log c ON c.id = t.call_log_id " +
+                "SELECT t.call_log_id, c.recording_url, t.spoken, t.tries, coalesce(c.duration_seconds, 0) <= " +
+                GROQ_SECONDS +
+                " AND coalesce(c.recording_size, 0) <= " +
+                GROQ_BYTES +
+                " AS fits_groq FROM call_transcript t JOIN call_log c ON c.id = t.call_log_id " +
                 "WHERE t.state = 'WAITING' AND t.next_try_at <= now() AND c.recording_url IS NOT NULL " +
                 (callId == null ? "" : "AND t.call_log_id = " + callId + " ") +
                 "ORDER BY (t.spoken IS NULL), c.ended_at DESC, t.call_log_id DESC LIMIT 1"
@@ -232,14 +256,35 @@ public class CallTranscriptService {
                     row.get("call_log_id", Long.class),
                     row.get("recording_url", String.class),
                     row.get("spoken", String.class),
-                    row.get("tries", Integer.class)
+                    row.get("tries", Integer.class),
+                    Boolean.TRUE.equals(row.get("fits_groq", Boolean.class))
                 )
             )
             .one();
     }
 
-    /** The spoken text is saved first: a problem with the English does not use up the audio limit again. */
     private Mono<Void> write(Waiting call) {
+        boolean groqTakesIt = groq.isOn() && (call.spoken() != null || call.fitsGroq());
+        if (!own.isUp() || (call.spoken() != null && groqTakesIt)) {
+            return groqTakesIt ? writeWithGroq(call) : Mono.error(new IllegalStateException("too long for Groq, and our own program is not there"));
+        }
+        return own
+            .write(call.url())
+            .flatMap(said -> {
+                if (!said.english().isBlank()) return saveBoth(call, said);
+                Mono<Void> empty = save(call, "spoken", "", "EMPTY");
+                return groqTakesIt ? writeWithGroq(call).onErrorResume(e -> empty) : empty;
+            })
+            .onErrorResume(e -> {
+                LOG.warn("Call {}: {}", call.callId(), e.getMessage());
+                if (!groqTakesIt) return Mono.error(e);
+                // Counts as a try also when Groq is only busy: a recording our program cannot take must not come back for ever
+                return writeWithGroq(call).onErrorMap(GroqClient.NotNow.class, busy -> new IllegalStateException(busy.getMessage()));
+            });
+    }
+
+    /** The spoken text is saved first: a problem with the English does not use up the audio limit again. */
+    private Mono<Void> writeWithGroq(Waiting call) {
         Mono<String> spoken = call.spoken() != null
             ? Mono.just(call.spoken())
             : groq.transcribe(call.url()).flatMap(text -> save(call, "spoken", text, text.isBlank() ? "EMPTY" : "WAITING").thenReturn(text));
@@ -251,6 +296,15 @@ public class CallTranscriptService {
             .sql("UPDATE call_transcript SET " + column + " = :text, state = :state WHERE call_log_id = :id")
             .bind("text", text)
             .bind("state", state)
+            .bind("id", call.callId())
+            .then();
+    }
+
+    private Mono<Void> saveBoth(Waiting call, OwnCallTextClient.Spoken said) {
+        return db
+            .sql("UPDATE call_transcript SET spoken = :spoken, english = :english, state = 'DONE' WHERE call_log_id = :id")
+            .bind("spoken", said.tamil())
+            .bind("english", said.english())
             .bind("id", call.callId())
             .then();
     }
