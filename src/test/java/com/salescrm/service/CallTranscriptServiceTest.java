@@ -15,10 +15,11 @@ import reactor.core.publisher.Mono;
 class CallTranscriptServiceTest {
 
     @Test
-    void withoutAKeyAndWithoutOurOwnProgramNothingHappens() {
+    void withoutAKeyNothingHappensAlsoWhenOurOwnProgramIsThere() {
         DatabaseClient db = mock(DatabaseClient.class);
         OwnCallTextClient own = mock(OwnCallTextClient.class);
-        when(own.check()).thenReturn(Mono.just(false));
+        when(own.check()).thenReturn(Mono.just(true));
+        when(own.isUp()).thenReturn(true);
         CallTranscriptService service = new CallTranscriptService(
             db,
             mock(GroqClient.class),

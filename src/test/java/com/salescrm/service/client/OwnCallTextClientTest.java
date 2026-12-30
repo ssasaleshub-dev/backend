@@ -3,7 +3,6 @@ package com.salescrm.service.client;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.salescrm.service.client.OwnCallTextClient.Spoken;
 import java.util.ArrayDeque;
 import java.util.Queue;
 import org.junit.jupiter.api.Test;
@@ -44,10 +43,10 @@ class OwnCallTextClientTest {
     @Test
     void readsWhatWasSaidAndReportsProblems() {
         OwnCallTextClient own = client("http://call-text:8000");
-        answers.add(says(HttpStatus.OK, "{\"tamil\":\"வணக்கம்\",\"english\":\"Hello\\nHow are you?\"}"));
-        assertThat(own.write("https://a/b.m4a").block()).isEqualTo(new Spoken("வணக்கம்", "Hello\nHow are you?"));
-        answers.add(says(HttpStatus.OK, "{\"tamil\":\"\",\"english\":\"\"}"));
-        assertThat(own.write("https://a/b.m4a").block()).isEqualTo(new Spoken("", ""));
+        answers.add(says(HttpStatus.OK, "{\"tamil\":\"வணக்கம்\\nசரி\"}"));
+        assertThat(own.write("https://a/b.m4a").block()).isEqualTo("வணக்கம்\nசரி");
+        answers.add(says(HttpStatus.OK, "{\"tamil\":\"\"}"));
+        assertThat(own.write("https://a/b.m4a").block()).isEmpty();
         answers.add(says(HttpStatus.UNPROCESSABLE_ENTITY, "{\"problem\":\"gone\"}"));
         assertThatThrownBy(() -> own.write("https://a/b.m4a").block()).hasMessage("Our own call text program answered 422");
     }

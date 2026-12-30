@@ -10,17 +10,17 @@ NETWORK="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{
 [ -n "$NETWORK" ] || { echo "The CRM container $CRM is not running, nothing was changed."; exit 1; }
 
 free_disk=$(df -Pm "$(docker info -f '{{.DockerRootDir}}')" 2>/dev/null | awk 'NR==2 {print $4}' || true)
-if [ "${free_disk:-99999}" -lt 8000 ]; then echo "Only ${free_disk} MB of disk is free, 8000 are needed. Nothing was changed."; exit 1; fi
+if [ "${free_disk:-99999}" -lt 4000 ]; then echo "Only ${free_disk} MB of disk is free, 4000 are needed. Nothing was changed."; exit 1; fi
 free_memory=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)
-if [ "$free_memory" -lt 3000 ]; then echo "Only ${free_memory} MB of memory is free, 3000 are needed. Nothing was changed."; exit 1; fi
+if [ "$free_memory" -lt 1500 ]; then echo "Only ${free_memory} MB of memory is free, 1500 are needed. Nothing was changed."; exit 1; fi
 
-echo "Building, the first time this downloads about 2 GB..."
+echo "Building, the first time this downloads about 0.5 GB..."
 DOCKER_BUILDKIT=1 docker build -t call-text:latest .
 
 docker rm -f call-text >/dev/null 2>&1 || true
-# Never more than 2 processors and 2 GB, and only what the CRM leaves; if memory runs out, this ends first.
+# Never more than 2 processors and 1 GB, and only what the CRM leaves; if memory runs out, this ends first.
 docker run -d --name call-text --network "$NETWORK" --restart unless-stopped \
-    --cpus 2 --cpu-shares 64 --memory 2g --memory-swap 2g --oom-score-adj 1000 --pids-limit 128 \
+    --cpus 2 --cpu-shares 64 --memory 1g --memory-swap 1g --oom-score-adj 1000 --pids-limit 128 \
     --read-only --tmpfs /tmp:size=80m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
     --log-opt max-size=5m --log-opt max-file=2 \
     call-text:latest >/dev/null

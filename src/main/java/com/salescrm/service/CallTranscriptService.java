@@ -22,8 +22,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Writes down what was said in recorded calls, in English. Works by itself in the background, one call a minute, and only
- * reads the calls: saving or showing a call never waits for it. Our own program does it while it is there; Groq, when it
- * has a key, does the calls that our own program could not. Does nothing without both.
+ * reads the calls: saving or showing a call never waits for it. Our own program writes the Tamil down while it is there,
+ * and Groq the calls that it could not; the English is always made by Groq, from the text. Does nothing without a Groq key.
  */
 @Service
 public class CallTranscriptService {
@@ -77,19 +77,15 @@ public class CallTranscriptService {
         own
             .check()
             .flatMap(up -> {
-                if (!isOn()) asked.clear();
+                if (!groq.isOn()) asked.clear();
                 boolean paused = !up && asked.isEmpty() && Instant.now().isBefore(pausedUntil);
-                return isOn() && !paused ? workOnce(asked.poll()) : Mono.empty();
+                return groq.isOn() && !paused ? workOnce(asked.poll()) : Mono.empty();
             })
             .doFinally(end -> {
                 working.set(false);
                 if (!asked.isEmpty()) run();
             })
             .subscribe(done -> {}, e -> LOG.warn("Call texts: this run failed: {}", e.getMessage()));
-    }
-
-    private boolean isOn() {
-        return groq.isOn() || own.isUp();
     }
 
     /** Of call_log c */
@@ -111,12 +107,12 @@ public class CallTranscriptService {
 
     /** The texts of a lead's calls, newest first. */
     public Mono<CallTexts> textsOf(Long leadId) {
-        return quick(readTexts(leadId), new CallTexts(List.of(), isOn(), null));
+        return quick(readTexts(leadId), new CallTexts(List.of(), groq.isOn(), null));
     }
 
     /** Somebody pressed the button: this call goes first and at once, also an old one. The answer is its state, or OFF or ERROR. */
     public Mono<String> ask(Long leadId, Long callId) {
-        if (!isOn()) return Mono.just("OFF");
+        if (!groq.isOn()) return Mono.just("OFF");
         Mono<String> queue = db
             .sql(
                 "INSERT INTO call_transcript (call_log_id, state) SELECT c.id, " +
@@ -213,7 +209,7 @@ public class CallTranscriptService {
             .map(rows ->
                 new CallTexts(
                     rows.stream().map(Row::call).filter(c -> c.text() != null).toList(),
-                    isOn() && rows.stream().anyMatch(Row::recent),
+                    groq.isOn() && rows.stream().anyMatch(Row::recent),
                     rows.stream().collect(Collectors.toMap(r -> r.call().callId(), Row::state))
                 )
             );
@@ -263,32 +259,30 @@ public class CallTranscriptService {
             .one();
     }
 
+    /** The spoken text is saved first: a problem with the English does not make anybody listen to the call again. */
     private Mono<Void> write(Waiting call) {
-        boolean groqTakesIt = groq.isOn() && (call.spoken() != null || call.fitsGroq());
-        if (!own.isUp() || (call.spoken() != null && groqTakesIt)) {
-            return groqTakesIt ? writeWithGroq(call) : Mono.error(new IllegalStateException("too long for Groq, and our own program is not there"));
-        }
-        return own
-            .write(call.url())
-            .flatMap(said -> {
-                if (!said.english().isBlank()) return saveBoth(call, said);
-                Mono<Void> empty = save(call, "spoken", "", "EMPTY");
-                return groqTakesIt ? writeWithGroq(call).onErrorResume(e -> empty) : empty;
-            })
-            .onErrorResume(e -> {
-                LOG.warn("Call {}: {}", call.callId(), e.getMessage());
-                if (!groqTakesIt) return Mono.error(e);
-                // Counts as a try also when Groq is only busy: a recording our program cannot take must not come back for ever
-                return writeWithGroq(call).onErrorMap(GroqClient.NotNow.class, busy -> new IllegalStateException(busy.getMessage()));
-            });
-    }
-
-    /** The spoken text is saved first: a problem with the English does not use up the audio limit again. */
-    private Mono<Void> writeWithGroq(Waiting call) {
         Mono<String> spoken = call.spoken() != null
             ? Mono.just(call.spoken())
-            : groq.transcribe(call.url()).flatMap(text -> save(call, "spoken", text, text.isBlank() ? "EMPTY" : "WAITING").thenReturn(text));
+            : hear(call).flatMap(text -> save(call, "spoken", text, text.isBlank() ? "EMPTY" : "WAITING").thenReturn(text));
         return spoken.filter(text -> !text.isBlank()).flatMap(groq::toEnglish).flatMap(text -> save(call, "english", text, "DONE"));
+    }
+
+    /** What was said, in Tamil. Blank when nobody spoke. */
+    private Mono<String> hear(Waiting call) {
+        Mono<String> groqHears = Mono.defer(() ->
+            call.fitsGroq()
+                ? groq.transcribe(call.url())
+                : Mono.error(new IllegalStateException("too long for Groq, and our own program did not do it"))
+        );
+        if (!own.isUp()) return groqHears;
+        return own
+            .write(call.url())
+            .flatMap(text -> text.isBlank() ? groqHears.onErrorReturn("") : Mono.just(text))
+            .onErrorResume(e -> {
+                LOG.warn("Call {}: {}", call.callId(), e.getMessage());
+                // Counts as a try also when Groq is only busy: a recording our program cannot take must not come back for ever
+                return groqHears.onErrorMap(GroqClient.NotNow.class, busy -> new IllegalStateException(busy.getMessage()));
+            });
     }
 
     private Mono<Void> save(Waiting call, String column, String text, String state) {
@@ -296,15 +290,6 @@ public class CallTranscriptService {
             .sql("UPDATE call_transcript SET " + column + " = :text, state = :state WHERE call_log_id = :id")
             .bind("text", text)
             .bind("state", state)
-            .bind("id", call.callId())
-            .then();
-    }
-
-    private Mono<Void> saveBoth(Waiting call, OwnCallTextClient.Spoken said) {
-        return db
-            .sql("UPDATE call_transcript SET spoken = :spoken, english = :english, state = 'DONE' WHERE call_log_id = :id")
-            .bind("spoken", said.tamil())
-            .bind("english", said.english())
             .bind("id", call.callId())
             .then();
     }

@@ -1,4 +1,4 @@
-"""One recording: reads its address from stdin, prints {"tamil": ..., "english": ...}, a line per sentence.
+"""One recording: reads its address from stdin, prints {"tamil": ...}, a line per sentence.
 
 A process of its own for every recording: whatever goes wrong here ends here, and all memory is given back afterwards.
 """
@@ -11,7 +11,6 @@ import os
 import re
 import sys
 import tempfile
-import unicodedata
 from urllib.parse import urlsplit
 
 MAX_BYTES = 60 * 1024 * 1024
@@ -19,6 +18,7 @@ MAX_SECONDS = 65 * 60
 THREADS = 2
 RATE = 16000
 PART = 8 * RATE
+PAD = RATE // 2
 MODELS = "/models"
 SOUND = "aac,amr,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav"
 
@@ -77,7 +77,7 @@ def sound(file):
                         ),
                         graph.add("aresample", str(RATE)),
                         graph.add("aformat", f"sample_fmts=flt:channel_layouts=mono:sample_rates={RATE}"),
-                        graph.add("dynaudnorm", "f=250:g=15:m=30"),
+                        graph.add("dynaudnorm", "f=500:g=31:m=8:p=0.7"),
                         graph.add("aformat", f"sample_fmts=flt:channel_layouts=mono:sample_rates={RATE}"),
                         graph.add("abuffersink"),
                     ]
@@ -101,22 +101,24 @@ def pulled(graph):
             return
 
 
-def parts(pieces):
-    """The same sound in parts of 3 to 8 seconds, each cut where it is quietest.
-
-    TinyASR leaves out whole sentences when a loud and a quiet voice, or two languages, follow each other in one part.
-    """
+def quietest(sound, first, last):
+    """The middle of the quietest quarter of a second between these places."""
     import numpy
 
     step = RATE // 100
+    loud = numpy.add.reduceat(sound[first:last] ** 2, numpy.arange(0, last - first, step))
+    return first + (int(numpy.convolve(loud, numpy.ones(25), "valid").argmin()) + 12) * step
+
+
+def parts(pieces):
+    """The same sound in parts of 3 to 8 seconds, each cut where it is quietest."""
+    import numpy
+
     rest = numpy.zeros(0, "float32")
     for piece in pieces:
         rest = numpy.concatenate((rest, piece))
         while len(rest) > PART:
-            first = PART * 4 // 10 // step * step
-            loud = numpy.add.reduceat(rest[first:PART] ** 2, numpy.arange(0, PART - first, step))
-            quiet = numpy.convolve(loud, numpy.ones(25), "valid").argmin() + 12
-            cut = first + int(quiet) * step
+            cut = quietest(rest, PART * 4 // 10, PART)
             yield rest[:cut].copy()
             rest = rest[cut:]
     if len(rest):
@@ -125,6 +127,8 @@ def parts(pieces):
 
 def hear(pieces):
     """The words with their times."""
+    import numpy
+
     lib = ctypes.CDLL("/app/libtinyasr.so")
     for name, result, takes in (
         ("load_file", ctypes.c_void_p, [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]),
@@ -143,21 +147,49 @@ def hear(pieces):
     if not model:
         raise RuntimeError(problem.value.decode(errors="replace"))
     lib.tinyasr_set_threads(model, THREADS)
+
+    def words_in(part):
+        """With a little silence around it, which TinyASR hears better."""
+        padded = numpy.zeros(len(part) + 2 * PAD, "float32")
+        padded[PAD : PAD + len(part)] = part
+        file = lib.tinyasr_file_new(model, b"ta", 0, problem, 512)
+        if not file:
+            raise RuntimeError(problem.value.decode(errors="replace"))
+        lib.tinyasr_file_push(file, padded.ctypes.data, len(padded))
+        lib.tinyasr_file_finish(file)
+        found = []
+        while ready := lib.tinyasr_file_next(file):
+            found.extend(json.loads(ready))
+        lib.tinyasr_file_free(file)
+        return [(max(0.0, w["start"] - PAD / RATE), max(0.0, w["end"] - PAD / RATE), w["text"]) for w in found]
+
+    def every_word(part, start, depth=0):
+        """TinyASR leaves out speech when two people follow each other closely. What has sound but no words is heard again alone."""
+        if len(part) < 0.6 * RATE or (depth and float(numpy.mean(part**2)) < 3e-5):
+            return []
+        found = words_in(part)
+        if not found:
+            if len(part) < 2 * RATE or depth > 3:
+                return []
+            cut = quietest(part, len(part) * 3 // 10, len(part) * 7 // 10)
+            return every_word(part[:cut], start, depth + 1) + every_word(part[cut:], start + cut / RATE, depth + 1)
+        words, until = [], 0.0
+        for begin, end, text in [*found, (len(part) / RATE, 0.0, None)]:
+            if begin - until > 1.5 and depth < 4:
+                gap = part[int(until * RATE) : int(begin * RATE)]
+                words += every_word(gap, start + until, depth + 2)
+            if text is not None:
+                words.append({"text": text, "start": start + begin, "end": start + end})
+            until = max(until, end)
+        return words
+
     words, heard = [], 0
     for part in parts(pieces):
         start = heard / RATE
         heard += len(part)
         if heard > MAX_SECONDS * RATE:
             raise BadFile("too long")
-        file = lib.tinyasr_file_new(model, b"ta", 0, problem, 512)
-        if not file:
-            raise RuntimeError(problem.value.decode(errors="replace"))
-        lib.tinyasr_file_push(file, part.ctypes.data, len(part))
-        lib.tinyasr_file_finish(file)
-        while ready := lib.tinyasr_file_next(file):
-            for word in json.loads(ready):
-                words.append({"text": word["text"], "start": start + word["start"], "end": start + word["end"]})
-        lib.tinyasr_file_free(file)
+        words += every_word(part, start)
     lib.tinyasr_free(model)
     return words
 
@@ -179,25 +211,6 @@ def sentences(words):
     return [re.sub(r"\s*\.'\s*\.?$", ".", line) for line in lines]
 
 
-def to_devanagari(text):
-    """IndicTrans2 reads every Indian language in Devanagari letters."""
-    return "".join(chr(ord(c) - 0x0B80 + 0x0900) if 0x0B80 <= ord(c) <= 0x0BFF else c for c in unicodedata.normalize("NFC", text))
-
-
-def english(lines):
-    import ctranslate2
-    import sentencepiece
-
-    if not lines:
-        return []
-    source = sentencepiece.SentencePieceProcessor(model_file=f"{MODELS}/en/model.SRC")
-    target = sentencepiece.SentencePieceProcessor(model_file=f"{MODELS}/en/model.TGT")
-    translator = ctranslate2.Translator(f"{MODELS}/en", device="cpu", compute_type="int8", inter_threads=1, intra_threads=THREADS)
-    pieces = [["tam_Taml", "eng_Latn", *source.encode(to_devanagari(line), out_type=str)[:200]] for line in lines]
-    done = translator.translate_batch(pieces, beam_size=4, max_batch_size=8, max_decoding_length=160, no_repeat_ngram_size=5)
-    return [re.sub(r"\s+([,.?!])", r"\1", target.decode(one.hypotheses[0])).strip() for one in done]
-
-
 def main():
     try:  # when memory runs out, the system ends this process first
         with open("/proc/self/oom_score_adj", "w") as score:
@@ -210,7 +223,7 @@ def main():
         with tempfile.TemporaryFile() as file:
             download(url, file)
             tamil = sentences(hear(sound(file)))
-        result = {"tamil": "\n".join(tamil), "english": "\n".join(line for line in english(tamil) if line)}
+        result = {"tamil": "\n".join(tamil)}
     except BadFile as e:
         result = {"problem": str(e)}
     json.dump(result, sys.stdout)

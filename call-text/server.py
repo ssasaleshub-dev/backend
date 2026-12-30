@@ -1,4 +1,4 @@
-"""POST /text {"url": ...} -> {"tamil": ..., "english": ...}. One recording at a time, only for the CRM next to it."""
+"""POST /text {"url": ...} -> {"tamil": ...}. One recording at a time, only for the CRM next to it."""
 
 import json
 import select

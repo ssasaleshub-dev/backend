@@ -12,14 +12,11 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 /**
- * Turns call recordings into text with our own program (folder call-text), which runs in a container beside the CRM.
+ * Writes call recordings down in Tamil with our own program (folder call-text), which runs in a container beside the CRM.
  * The CRM works the same without it: it is used while it answers, and starting or stopping the container switches it on or off.
  */
 @Component
 public class OwnCallTextClient {
-
-    /** What was said, in Tamil and in English, one line per sentence. Blank when no speech was found. */
-    public record Spoken(String tamil, String english) {}
 
     private static final Logger LOG = LoggerFactory.getLogger(OwnCallTextClient.class);
     /** A little more than the program gives itself for one recording */
@@ -54,8 +51,11 @@ public class OwnCallTextClient {
             });
     }
 
-    /** Takes some minutes for a long call; only waits, nothing here is busy meanwhile. */
-    public Mono<Spoken> write(String recordingUrl) {
+    /**
+     * What was said, in Tamil, one line per sentence. Blank when no speech was found.
+     * Takes some minutes for a long call; only waits, nothing here is busy meanwhile.
+     */
+    public Mono<String> write(String recordingUrl) {
         return web
             .post()
             .uri("/text")
@@ -67,6 +67,6 @@ public class OwnCallTextClient {
                 return answer.releaseBody().then(Mono.error(new IllegalStateException("Our own call text program answered " + status)));
             })
             .timeout(LONGEST)
-            .map(json -> new Spoken(json.path("tamil").asText("").trim(), json.path("english").asText("").trim()));
+            .map(json -> json.path("tamil").asText("").trim());
     }
 }
