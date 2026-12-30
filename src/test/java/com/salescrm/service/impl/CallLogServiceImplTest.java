@@ -413,6 +413,24 @@ class CallLogServiceImplTest {
         }
     }
 
+    @Test
+    void found_underTheContactsName_isKnownByTwoCallsOfAnOlderApp() {
+        String incoming = "Call Anna Example_261220_152500.m4a";
+        CallLog one = withRecording(callEnding(1L, ENDED.minusSeconds(5000), 300, "agent1"), "key", "other");
+        one.setRecordingFileName("Call Anna Example_261220_130500.m4a");
+        one.setDeviceCallId("android-fallback-1");
+        CallLog two = withRecording(callEnding(2L, ENDED.minusSeconds(9000), 300, "agent1"), "key2", "other2");
+        two.setDeviceCallId("android-fallback-2");
+
+        two.setRecordingFileName("Call Another Example_261220_120500.m4a");
+        assertThatIsRefused(() -> found(incoming, one, two));
+        two.setRecordingFileName(one.getRecordingFileName()); // the same recording twice is one proof
+        assertThatIsRefused(() -> found(incoming, one, two));
+
+        two.setRecordingFileName("Call Anna Example_261220_120500.m4a");
+        assertThat(found(incoming, one, two)).isNotNull();
+    }
+
     private static void assertThatIsRefused(org.junit.jupiter.api.function.Executable upload) {
         assertThat(Assertions.assertThrows(ResponseStatusException.class, upload).getStatusCode().value()).isEqualTo(400);
     }

@@ -265,7 +265,10 @@ public class CallLogServiceImpl implements CallLogService {
         return call;
     }
 
-    /** By the number in its name, or by the contact's name when a call this person made to the lead was recorded under it. */
+    /**
+     * By the number in its name, or by the contact's name when calls this person made to the lead from the app were recorded
+     * under it: one that was surely with the lead, or two others, as staff may have dialled somebody else once.
+     */
     private Mono<Boolean> isOfLead(String fileName, Customer customer, Long leadId, String login) {
         if (namesNumber(fileName, customer.getPhoneNumber())) return Mono.just(true);
         String contact = RecordingNames.contactOf(fileName);
@@ -273,8 +276,13 @@ public class CallLogServiceImpl implements CallLogService {
         return callLogRepository
             .findByLeadIdOrderByEndedAtDesc(leadId)
             .filter(call -> login.equalsIgnoreCase(call.getAgentLogin()))
-            .filter(call -> call.getDeviceCallId() != null && SURELY_THIS_NUMBER.matcher(call.getDeviceCallId()).lookingAt())
-            .any(call -> contact.equals(RecordingNames.contactOf(call.getRecordingFileName())));
+            .filter(call -> call.getDeviceCallId() != null && call.getDeviceCallId().startsWith("android-"))
+            .filter(call -> contact.equals(RecordingNames.contactOf(call.getRecordingFileName())))
+            .collectList()
+            .map(calls ->
+                calls.stream().anyMatch(call -> SURELY_THIS_NUMBER.matcher(call.getDeviceCallId()).lookingAt()) ||
+                calls.stream().map(CallLog::getRecordingFileName).distinct().count() >= 2
+            );
     }
 
     private static boolean namesNumber(String fileName, String phoneNumber) {
