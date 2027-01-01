@@ -21,10 +21,13 @@ class LeadAccessScopeTest {
     }
 
     @Test
-    void theMarketingTeamLooksAtAllLeadsButOpensNone() {
+    void theMarketingTeamOpensEveryLeadButHasNoneOfItsOwn() {
         LeadAccessScope marketing = scope("maya", AuthoritiesConstants.MARKETING);
         assertThat(marketing.canAccess("WORK_VISA", null)).isFalse();
         assertThat(marketing.canAccess("WORK_VISA", "maya")).isFalse();
+        assertThat(marketing.isVisible("WORK_VISA", "maya", null)).isFalse();
+        assertThat(marketing.canAccess(7L, null, "ravi", null)).isTrue();
+        assertThat(marketing.canAccess(null, "WORK_VISA", "maya", null)).isFalse();
         assertThat(marketing.seesAllLeads()).isTrue();
         assertThat(scope("ravi", AuthoritiesConstants.WORK_VISA).seesAllLeads()).isFalse();
         assertThat(scope("sam", AuthoritiesConstants.SUPPORT_STAFF).seesAllLeads()).isFalse();

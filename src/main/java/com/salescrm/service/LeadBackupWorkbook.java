@@ -31,7 +31,7 @@ final class LeadBackupWorkbook {
     private static final int MAX_CELL = 32_000; // Excel allows 32,767 characters in a cell
     private static final Pattern CALL_RESULT = Pattern.compile("\\[call outcome:\\s*([^\\]]+)", Pattern.CASE_INSENSITIVE);
     /** Lines the server writes by itself when a lead comes in from a Meta form */
-    private static final Pattern FORM_NOTE = Pattern.compile("^(captured via|page id:|campaign:|cgpa/percentage:)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FORM_NOTE = Pattern.compile("^(captured via|page id:|campaign:|cgpa/percentage:|cgpa:\\s*$)", Pattern.CASE_INSENSITIVE);
 
     /** Same names as on the screens (LEAD_STATUSES and LEAD_CATEGORIES in the web app). */
     private static final Map<LeadStatus, String> STATUS = Map.of(

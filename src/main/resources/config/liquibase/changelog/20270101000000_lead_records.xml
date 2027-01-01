@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The documents and sent emails of a lead, which were only kept in the browser of the person who added them.
+         Only new tables; a deleted lead takes its rows along. The server starts without them if they cannot be made. -->
+    <changeSet id="20270101000000-1" author="salescrm" failOnError="false">
+        <sql>
+            CREATE TABLE lead_document (
+                id          BIGSERIAL PRIMARY KEY,
+                lead_id     BIGINT NOT NULL REFERENCES lead (id) ON DELETE CASCADE,
+                name        VARCHAR(255) NOT NULL,
+                doc_type    VARCHAR(100) NOT NULL,
+                url         VARCHAR(1000) NOT NULL,
+                size        BIGINT,
+                uploaded_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                UNIQUE (lead_id, url)
+            );
+        </sql>
+        <sql>
+            CREATE TABLE lead_email (
+                id        BIGSERIAL PRIMARY KEY,
+                lead_id   BIGINT NOT NULL REFERENCES lead (id) ON DELETE CASCADE,
+                sender    VARCHAR(255) NOT NULL,
+                recipient VARCHAR(255) NOT NULL,
+                subject   VARCHAR(500) NOT NULL,
+                body      TEXT NOT NULL,
+                sent_at   TIMESTAMP WITH TIME ZONE NOT NULL,
+                UNIQUE (lead_id, recipient, sent_at)
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE lead_email;</sql>
+            <sql>DROP TABLE lead_document;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

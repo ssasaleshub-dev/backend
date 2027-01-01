@@ -14,8 +14,8 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
 /**
- * The marketing team reaches only the addresses listed here, which are those of their pages: Leads, Board, Campaigns and
- * Weekly Report (to look at, never to change), Calendar, Team Chat and My Profile. When they get another page, the
+ * The marketing team reaches only the addresses listed here, which are those of their pages: Leads with the page of one lead
+ * (where they change its details), Board, Campaigns and Weekly Report (to look at), Calendar, Team Chat and My Profile. When they get another page, the
  * addresses it needs are added. Nobody else is affected.
  */
 class MarketingAccessFilter implements WebFilter {
@@ -56,13 +56,32 @@ class MarketingAccessFilter implements WebFilter {
         "/api/leads/follow-ups",
         "/api/leads/next-activities",
         "/api/leads/*/overview",
+        "/api/leads/*/call-logs",
+        "/api/leads/*/call-texts",
+        "/api/leads/*/documents",
+        "/api/leads/*/emails",
         "/api/lead-people",
         "/api/support-staff",
         "/api/users",
         "/api/reminder-tones"
     );
 
-    private static final ServerWebExchangeMatcher OPEN = new OrServerWebExchangeMatcher(OWN, READ);
+    /** What the Edit buttons on the page of one lead save, and its line in the history. Not who is responsible for the lead. */
+    private static final ServerWebExchangeMatcher CHANGE = new OrServerWebExchangeMatcher(
+        pathMatchers(
+            HttpMethod.PATCH,
+            "/api/leads/*/status",
+            "/api/leads/*/quality",
+            "/api/leads/*/source",
+            "/api/leads/*/personal",
+            "/api/lead-preferences/*",
+            "/api/customers/*"
+        ),
+        pathMatchers(HttpMethod.PUT, "/api/leads/*/follow-ups"),
+        pathMatchers(HttpMethod.POST, "/api/lead-preferences", "/api/leads/*/activities", "/api/leads/*/call-texts/*")
+    );
+
+    private static final ServerWebExchangeMatcher OPEN = new OrServerWebExchangeMatcher(OWN, READ, CHANGE);
 
     private final MarketingTeamService marketingTeam;
 

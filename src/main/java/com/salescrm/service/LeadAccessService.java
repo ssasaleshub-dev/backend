@@ -2,15 +2,15 @@ package com.salescrm.service;
 
 import com.salescrm.domain.Lead;
 import com.salescrm.domain.LeadPreference;
+import com.salescrm.repository.LeadPreferenceRepository;
 import com.salescrm.repository.LeadRepository;
 import com.salescrm.repository.UserRepository;
+import com.salescrm.security.LeadAccessScope;
+import com.salescrm.security.SecurityUtils;
 import java.time.Instant;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
-import com.salescrm.repository.LeadPreferenceRepository;
-import com.salescrm.security.LeadAccessScope;
-import com.salescrm.security.SecurityUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -54,12 +54,19 @@ public class LeadAccessService {
         }
         return userRepository
             .findOneWithAuthoritiesByLogin(login)
-            .map(user -> user.getAuthorities().stream().map(a -> a.getName()).collect(Collectors.toSet()))
+            .map(user ->
+                user
+                    .getAuthorities()
+                    .stream()
+                    .map(a -> a.getName())
+                    .collect(Collectors.toSet())
+            )
             .switchIfEmpty(fromToken);
     }
 
     public Mono<LeadAccessScope> currentScope() {
-        Mono<Instant> cutoff = appSettingService == null ? Mono.just(Instant.EPOCH) : appSettingService.staffLeadCutoff().defaultIfEmpty(Instant.EPOCH);
+        Mono<Instant> cutoff =
+            appSettingService == null ? Mono.just(Instant.EPOCH) : appSettingService.staffLeadCutoff().defaultIfEmpty(Instant.EPOCH);
         return SecurityUtils.getCurrentUserLogin()
             .defaultIfEmpty("")
             .flatMap(login ->
@@ -79,43 +86,54 @@ public class LeadAccessService {
 
     /** Completes empty for admins; errors with AccessDeniedException otherwise. */
     public Mono<Void> requireAdmin() {
-        return currentScope()
-            .flatMap(scope -> scope.isAdmin() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("Administrator access required")));
+        return currentScope().flatMap(scope ->
+            scope.isAdmin() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("Administrator access required"))
+        );
     }
 
-    /** Completes empty for those who may look at the list of all leads: admins and the marketing team. */
+    /** Completes empty for those who work with all leads: admins and the marketing team. */
     public Mono<Void> requireSeesAllLeads() {
-        return currentScope()
-            .flatMap(scope -> scope.seesAllLeads() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("You do not have access to all leads")));
+        return currentScope().flatMap(scope ->
+            scope.seesAllLeads() ? Mono.<Void>empty() : Mono.error(new AccessDeniedException("You do not have access to all leads"))
+        );
     }
 
-    /** Support staff are never a lead's responsible person; they get leads through the support field. The marketing team only looks at leads. */
+    /** Support staff are never a lead's responsible person; they get leads through the support field. The marketing team has no leads of its own. */
     public Mono<Void> checkCanBeResponsible(String login) {
         if (supportStaffService == null || login == null || login.isBlank()) {
             return Mono.empty();
         }
-        Mono<Void> notMarketing = marketingTeamService == null
-            ? Mono.empty()
-            : marketingTeamService
-                .isMarketing(login)
-                .flatMap(yes ->
-                    yes
-                        ? Mono.<Void>error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "The marketing team cannot be the responsible person"))
-                        : Mono.<Void>empty()
-                );
+        Mono<Void> notMarketing =
+            marketingTeamService == null
+                ? Mono.empty()
+                : marketingTeamService
+                      .isMarketing(login)
+                      .flatMap(yes ->
+                          yes
+                              ? Mono.<Void>error(
+                                    new ResponseStatusException(
+                                        HttpStatus.BAD_REQUEST,
+                                        "The marketing team cannot be the responsible person"
+                                    )
+                                )
+                              : Mono.<Void>empty()
+                      );
         return supportStaffService
             .isSupport(login)
             .flatMap(yes ->
                 yes
-                    ? Mono.<Void>error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Support staff cannot be the responsible person"))
+                    ? Mono.<Void>error(
+                          new ResponseStatusException(HttpStatus.BAD_REQUEST, "Support staff cannot be the responsible person")
+                      )
                     : notMarketing
             );
     }
 
     /** Support staff work only on the leads given to them, so they add no leads or contacts. */
     public Mono<Void> checkCanAddLeads() {
-        return currentScope()
-            .flatMap(scope -> scope.isSupport() ? Mono.error(new AccessDeniedException("Support staff cannot add new leads")) : Mono.<Void>empty());
+        return currentScope().flatMap(scope ->
+            scope.isSupport() ? Mono.error(new AccessDeniedException("Support staff cannot add new leads")) : Mono.<Void>empty()
+        );
     }
 
     /** True when the current user may access the lead. A lead without a preference is admin-only. */
@@ -128,7 +146,7 @@ public class LeadAccessService {
         if (leadId == null) {
             return Mono.just(false);
         }
-        if (scope.isAdmin()) {
+        if (scope.seesAllLeads()) {
             return Mono.just(true);
         }
         if (scope.isSupport()) {
@@ -145,7 +163,10 @@ public class LeadAccessService {
         if (leadRepository == null) {
             return Mono.just(true);
         }
-        return leadRepository.findById(leadId).map(lead -> scope.createdVisible(createdOf(lead))).defaultIfEmpty(whenMissing);
+        return leadRepository
+            .findById(leadId)
+            .map(lead -> scope.createdVisible(createdOf(lead)))
+            .defaultIfEmpty(whenMissing);
     }
 
     /** Completes empty when allowed; errors with AccessDeniedException otherwise. */
@@ -165,7 +186,7 @@ public class LeadAccessService {
             return Mono.error(new AccessDeniedException("A lead is required"));
         }
         return currentScope().flatMap(scope -> {
-            if (scope.isAdmin()) {
+            if (scope.seesAllLeads()) {
                 return Mono.<Void>empty();
             }
             if (scope.isSupport()) {

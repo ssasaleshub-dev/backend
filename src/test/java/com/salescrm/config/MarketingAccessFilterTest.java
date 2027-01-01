@@ -38,7 +38,9 @@ class MarketingAccessFilterTest {
         WebFilterChain chain = exchange -> Mono.fromRunnable(passed::incrementAndGet);
         Mono<Void> run = filter.filter(MockServerWebExchange.from(MockServerHttpRequest.method(method, path)), chain);
         if (login != null) {
-            run = run.contextWrite(ReactiveSecurityContextHolder.withAuthentication(new TestingAuthenticationToken(login, "x", "ROLE_USER")));
+            run = run.contextWrite(
+                ReactiveSecurityContextHolder.withAuthentication(new TestingAuthenticationToken(login, "x", "ROLE_USER"))
+            );
         }
         try {
             run.block();
@@ -55,8 +57,9 @@ class MarketingAccessFilterTest {
             "/api/leads/detailed/5",
             "/api/leads/detailed/5/duplicates",
             "/api/leads/5/follow-ups",
-            "/api/leads/5/call-logs",
             "/api/leads/5/activities",
+            "/api/call-logs",
+            "/api/call-logs/5/recording-link",
             "/api/leads/analytics",
             "/api/leads",
             "/api/customers/5",
@@ -79,6 +82,10 @@ class MarketingAccessFilterTest {
             "/api/leads/follow-ups",
             "/api/leads/next-activities",
             "/api/leads/5/overview",
+            "/api/leads/5/call-logs",
+            "/api/leads/5/call-texts",
+            "/api/leads/5/documents",
+            "/api/leads/5/emails",
             "/api/lead-people",
             "/api/users",
             "/api/events",
@@ -91,13 +98,51 @@ class MarketingAccessFilterTest {
     }
 
     @Test
-    void theMarketingTeamChangesNoLead() {
-        for (String path : new String[] { "/api/leads/5/status", "/api/leads/5/assign", "/api/leads/5", "/api/leads/support", "/api/leads/detailed" }) {
+    void theMarketingTeamChangesTheDetailsOfALeadAndNothingElse() {
+        for (String path : new String[] {
+            "/api/leads/5/status",
+            "/api/leads/5/quality",
+            "/api/leads/5/source",
+            "/api/leads/5/personal",
+            "/api/lead-preferences/7",
+            "/api/customers/9",
+        }) {
+            assertThat(passes("maya", HttpMethod.PATCH, path)).as(path).isEqualTo(1);
+            assertThat(passes("maya", HttpMethod.DELETE, path)).as(path).isZero();
+        }
+        assertThat(passes("maya", HttpMethod.PUT, "/api/leads/5/follow-ups")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/lead-preferences")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/leads/5/activities")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/leads/5/call-texts/3")).isEqualTo(1);
+
+        for (String path : new String[] {
+            "/api/leads/5/assign",
+            "/api/leads/5",
+            "/api/leads/support",
+            "/api/leads/detailed",
+            "/api/call-logs/3",
+        }) {
             assertThat(passes("maya", HttpMethod.PATCH, path)).as(path).isZero();
         }
-        assertThat(passes("maya", HttpMethod.POST, "/api/leads")).isZero();
-        assertThat(passes("maya", HttpMethod.POST, "/api/reminder-tones")).isZero();
-        assertThat(passes("maya", HttpMethod.PUT, "/api/leads/5/follow-ups")).isZero();
+        for (String path : new String[] {
+            "/api/leads/5",
+            "/api/leads/5/documents/3",
+            "/api/leads/5/call-texts/3",
+            "/api/call-logs/3/recording",
+        }) {
+            assertThat(passes("maya", HttpMethod.DELETE, path)).as(path).isZero();
+        }
+        for (String path : new String[] {
+            "/api/leads",
+            "/api/leads/5/documents",
+            "/api/leads/5/emails",
+            "/api/leads/5/recordings",
+            "/api/customers",
+            "/api/reminder-tones",
+        }) {
+            assertThat(passes("maya", HttpMethod.POST, path)).as(path).isZero();
+        }
+        assertThat(passes("maya", HttpMethod.PUT, "/api/leads/5/call-texts/3")).isZero();
         assertThat(passes("maya", HttpMethod.POST, "/api/messages")).isEqualTo(1);
         assertThat(passes("maya", HttpMethod.PATCH, "/api/events/5/toggle-complete")).isEqualTo(1);
     }

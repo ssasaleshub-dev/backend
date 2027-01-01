@@ -57,40 +57,45 @@ public class CustomerResource {
      * Which contacts a non-admin may see: those linked to a lead they can access, plus contacts with
      * no lead at all (e.g. added by hand). Contacts that only belong to other desks' leads are hidden.
      */
-    private record ContactScope(boolean admin, boolean support, java.util.Set<Long> allowed, java.util.Set<Long> withLeads) {
+    private record ContactScope(boolean all, boolean support, java.util.Set<Long> allowed, java.util.Set<Long> withLeads) {
         boolean canSee(Long customerId) {
             // Support staff: only the contacts of the leads given to them
             if (support) return customerId != null && allowed.contains(customerId);
-            return admin || customerId == null || allowed.contains(customerId) || !withLeads.contains(customerId);
+            return all || customerId == null || allowed.contains(customerId) || !withLeads.contains(customerId);
         }
     }
 
     private Mono<ContactScope> contactScope() {
-        return leadAccessService.currentScope().flatMap(scope -> {
-            if (scope.isAdmin()) {
-                return Mono.just(new ContactScope(true, false, java.util.Set.of(), java.util.Set.of()));
-            }
-            return Mono.zip(
-                leadRepository.findAll().collectList(),
-                leadPreferenceRepository.findAll().filter(p -> p.getLeadId() != null).collectMap(com.salescrm.domain.LeadPreference::getLeadId)
-            ).map(t -> {
-                java.util.Set<Long> allowed = new java.util.HashSet<>();
-                java.util.Set<Long> withLeads = new java.util.HashSet<>();
-                for (com.salescrm.domain.Lead lead : t.getT1()) {
-                    if (lead.getCustomerId() == null) continue;
-                    withLeads.add(lead.getCustomerId());
-                    com.salescrm.domain.LeadPreference pref = t.getT2().get(lead.getId());
-                    if (
-                        scope.isSupport()
-                            ? scope.getSupportLeads().contains(lead.getId())
-                            : pref != null && scope.canAccess(pref.getVisaType(), pref.getAssignedTo())
-                    ) {
-                        allowed.add(lead.getCustomerId());
-                    }
+        return leadAccessService
+            .currentScope()
+            .flatMap(scope -> {
+                if (scope.seesAllLeads()) {
+                    return Mono.just(new ContactScope(true, false, java.util.Set.of(), java.util.Set.of()));
                 }
-                return new ContactScope(false, scope.isSupport(), allowed, withLeads);
+                return Mono.zip(
+                    leadRepository.findAll().collectList(),
+                    leadPreferenceRepository
+                        .findAll()
+                        .filter(p -> p.getLeadId() != null)
+                        .collectMap(com.salescrm.domain.LeadPreference::getLeadId)
+                ).map(t -> {
+                    java.util.Set<Long> allowed = new java.util.HashSet<>();
+                    java.util.Set<Long> withLeads = new java.util.HashSet<>();
+                    for (com.salescrm.domain.Lead lead : t.getT1()) {
+                        if (lead.getCustomerId() == null) continue;
+                        withLeads.add(lead.getCustomerId());
+                        com.salescrm.domain.LeadPreference pref = t.getT2().get(lead.getId());
+                        if (
+                            scope.isSupport()
+                                ? scope.getSupportLeads().contains(lead.getId())
+                                : pref != null && scope.canAccess(pref.getVisaType(), pref.getAssignedTo())
+                        ) {
+                            allowed.add(lead.getCustomerId());
+                        }
+                    }
+                    return new ContactScope(false, scope.isSupport(), allowed, withLeads);
+                });
             });
-        });
     }
 
     private Mono<Void> checkContactAccess(Long customerId) {
@@ -243,7 +248,7 @@ public class CustomerResource {
         LOG.debug("REST request to get a page of Customers, paged: {}", paged);
         return contactScope()
             .flatMap(cs -> {
-                if (cs.admin()) {
+                if (cs.all()) {
                     return customerService.countAll().zipWith(customerService.findAll(pageable).collectList());
                 }
                 return customerService
@@ -267,7 +272,10 @@ public class CustomerResource {
                 );
 
                 if (paged) {
-                    int pageSize = pageable.isPaged() && pageable.getPageSize() > 0 ? pageable.getPageSize() : (entities.isEmpty() ? 20 : entities.size());
+                    int pageSize =
+                        pageable.isPaged() && pageable.getPageSize() > 0
+                            ? pageable.getPageSize()
+                            : (entities.isEmpty() ? 20 : entities.size());
                     int pageNumber = pageable.isPaged() ? pageable.getPageNumber() : 0;
                     int totalPages = pageSize > 0 ? (int) Math.ceil((double) total / pageSize) : 1;
                     boolean hasMore = ((long) (pageNumber + 1) * pageSize) < total;
@@ -316,17 +324,21 @@ public class CustomerResource {
                 scope.isAdmin()
                     ? Mono.<Void>empty()
                     : scope.isSupport()
-                    ? Mono.<Void>error(new org.springframework.security.access.AccessDeniedException("Support staff cannot delete contacts"))
-                    : leadRepository
-                        .findByCustomer(id)
-                        .hasElements()
-                        .flatMap(inUse ->
-                            inUse
-                                ? Mono.<Void>error(
-                                    new org.springframework.security.access.AccessDeniedException("Only administrators can delete contacts linked to leads")
-                                )
-                                : Mono.<Void>empty()
-                        )
+                        ? Mono.<Void>error(
+                              new org.springframework.security.access.AccessDeniedException("Support staff cannot delete contacts")
+                          )
+                        : leadRepository
+                              .findByCustomer(id)
+                              .hasElements()
+                              .flatMap(inUse ->
+                                  inUse
+                                      ? Mono.<Void>error(
+                                            new org.springframework.security.access.AccessDeniedException(
+                                                "Only administrators can delete contacts linked to leads"
+                                            )
+                                        )
+                                      : Mono.<Void>empty()
+                              )
             )
             .then(Mono.defer(() -> customerService.delete(id)))
             .then(

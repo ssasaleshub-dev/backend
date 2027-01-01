@@ -388,7 +388,7 @@ public class LeadDetailedServiceImpl implements LeadDetailedService {
         // Extract student percentage / CGPA from candidate notes if present
         if (lead.getNotes() != null) {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "(?i)(?:what_is_your_cgpa_or_current_percentage|cgpa[\\s/]*percentage|cgpa|percentage|score|marks)\\s*[:=?/]\\s*([^|\\n,;]+)"
+                "(?i)(?:what_is_your_cgpa_or_current_percentage|cgpa[\\s/]*(?:percentage|cgpa)|cgpa|percentage|score|marks)\\s*[:=?/]\\s*([^|\\n,;]+)"
             ).matcher(lead.getNotes());
             if (m.find()) {
                 String score = m.group(1).trim().replace("_", " ");

@@ -69,7 +69,9 @@ public class LeadPreferenceResource {
                 leadAccessService
                     .checkLeadAccess(existing.getLeadId())
                     .then(leadAccessService.currentScope())
-                    .flatMap(scope -> scope.isAdmin() ? leadAccessService.checkCanBeResponsible(dto.getAssignedTo()).thenReturn(scope) : Mono.just(scope))
+                    .flatMap(scope ->
+                        scope.isAdmin() ? leadAccessService.checkCanBeResponsible(dto.getAssignedTo()).thenReturn(scope) : Mono.just(scope)
+                    )
                     .doOnNext(scope -> {
                         if (scope.isAdmin()) {
                             return;
@@ -119,7 +121,7 @@ public class LeadPreferenceResource {
                 }
                 // Staff may only assign a new preference to themselves
                 String assignee = leadPreferenceDTO.getAssignedTo();
-                if (assignee != null && (scope.isSupport() || !assignee.trim().equalsIgnoreCase(scope.getLogin()))) {
+                if (assignee != null && (scope.isSupport() || scope.isMarketing() || !assignee.trim().equalsIgnoreCase(scope.getLogin()))) {
                     leadPreferenceDTO.setAssignedTo(null);
                 }
                 return leadAccessService.checkCanCreatePreference(leadId);
