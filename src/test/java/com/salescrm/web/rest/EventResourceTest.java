@@ -186,6 +186,38 @@ class EventResourceTest {
     }
 
     @Test
+    void aCompletedTaskIsToldOnceAndAPlainReminderNever() {
+        com.salescrm.service.LeadTaskService tasks = org.mockito.Mockito.mock(com.salescrm.service.LeadTaskService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(eventResource, "leadTaskService", tasks);
+        when(tasks.completed(any(), any())).thenReturn(Mono.empty());
+        UUID id = UUID.randomUUID();
+        CrmEvent open = event(id, "counselor1", 42L);
+        open.setEventType("TASK");
+        CrmEvent done = event(id, "counselor1", 42L);
+        done.setEventType("TASK");
+        done.setIsCompleted(true);
+        when(crmEventService.toggleComplete(eq(id), any())).thenReturn(Mono.just(done));
+
+        when(crmEventService.getEventById(eq(id))).thenReturn(Mono.just(open));
+        assertThat(as(eventResource.toggleComplete(id, null, null), "counselor1", AuthoritiesConstants.WORK_VISA).block().getBody()).isSameAs(done);
+        verify(tasks).completed(done, "counselor1");
+
+        // Somebody presses it again on a page that was not up to date
+        when(crmEventService.getEventById(eq(id))).thenReturn(Mono.just(done));
+        as(eventResource.toggleComplete(id, true, null), "counselor1", AuthoritiesConstants.WORK_VISA).block();
+        // Opened again
+        when(crmEventService.toggleComplete(eq(id), any())).thenReturn(Mono.just(open));
+        as(eventResource.toggleComplete(id, null, null), "counselor1", AuthoritiesConstants.WORK_VISA).block();
+        // A plain reminder
+        CrmEvent reminder = event(id, "counselor1", 42L);
+        reminder.setIsCompleted(true);
+        when(crmEventService.getEventById(eq(id))).thenReturn(Mono.just(event(id, "counselor1", 42L)));
+        when(crmEventService.toggleComplete(eq(id), any())).thenReturn(Mono.just(reminder));
+        as(eventResource.toggleComplete(id, null, null), "counselor1", AuthoritiesConstants.WORK_VISA).block();
+        org.mockito.Mockito.verifyNoMoreInteractions(tasks);
+    }
+
+    @Test
     void shouldDeleteEvent() {
         UUID eventId = UUID.randomUUID();
         when(crmEventService.getEventById(eq(eventId))).thenReturn(Mono.just(event(eventId, "counselor1", null)));

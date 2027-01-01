@@ -235,6 +235,7 @@ public class EventResource {
 
         return userResolver.flatMap(userId -> {
             event.setUserId(userId);
+            if (isTask(event)) com.salescrm.service.LeadTaskService.remindInTime(event);
 
             Mono<CrmEvent> meetEnhancer = Mono.just(event);
             if (googleIntegrationService != null) {
@@ -377,7 +378,16 @@ public class EventResource {
 
         final Boolean desiredState = targetState;
         return loadAuthorizedEvent(id)
-            .flatMap(existing -> crmEventService.toggleComplete(id, desiredState))
+            .flatMap(existing -> {
+                boolean wasOpen = !Boolean.TRUE.equals(existing.getIsCompleted());
+                return crmEventService
+                    .toggleComplete(id, desiredState)
+                    .flatMap(saved ->
+                        wasOpen && Boolean.TRUE.equals(saved.getIsCompleted()) && isTask(saved)
+                            ? leadAccessService.currentScope().flatMap(scope -> leadTaskService.completed(saved, scope.getLogin())).thenReturn(saved)
+                            : Mono.just(saved)
+                    );
+            })
             .map(ResponseEntity::ok)
             .defaultIfEmpty(ResponseEntity.notFound().build());
     }

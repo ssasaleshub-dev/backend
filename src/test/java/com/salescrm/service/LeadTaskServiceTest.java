@@ -8,9 +8,13 @@ import com.salescrm.service.LeadTaskService.Assignee;
 import com.salescrm.service.LeadTaskService.Person;
 import com.salescrm.service.SupportStaffService.LeadRow;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 
 class LeadTaskServiceTest {
 
@@ -44,6 +48,44 @@ class LeadTaskServiceTest {
     void theSupportPersonOfTheLeadComesAfterTheStaff() {
         assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, "sam"), null)).containsExactly("ranjani", "sam");
         assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, "other"), null)).containsExactly("ranjani");
+    }
+
+    @Test
+    void theReminderComesAnHourBeforeTheDeadline() {
+        LocalDateTime now = LocalDateTime.of(2027, 1, 4, 16, 0);
+        assertThat(LeadTaskService.remindBefore(now.plusDays(1), now)).isEqualTo(60);
+        // Less than an hour left: at the deadline, not at once
+        assertThat(LeadTaskService.remindBefore(now.plusMinutes(60), now)).isZero();
+        assertThat(LeadTaskService.remindBefore(now.plusMinutes(20), now)).isZero();
+    }
+
+    @Test
+    void onlyANewDeadlineMovesTheReminder() {
+        LeadTaskService service = new LeadTaskService(null, null, null, null, null, null);
+        CrmEvent task = new CrmEvent();
+        task.setEventType("TASK");
+        task.setCandidateId(1L);
+        task.setUserId("ravi");
+        task.setEventDate(LocalDate.now().plusDays(3));
+        CrmEvent changes = new CrmEvent();
+        changes.setDescription("Another text");
+        changes.setEventDate(task.getEventDate());
+        changes.setEventTime(LocalTime.of(9, 0));
+        service.change(task, changes, "maya", () -> Mono.just(task)).block();
+        assertThat(changes.getRemindBeforeMinutes()).isNull();
+        changes.setEventDate(task.getEventDate().plusDays(1));
+        service.change(task, changes, "maya", () -> Mono.just(task));
+        assertThat(changes.getRemindBeforeMinutes()).isEqualTo(60);
+    }
+
+    @Test
+    void theReminderSaysWhenTheDeadlineIs() {
+        CrmEvent task = new CrmEvent();
+        task.setEventDate(LocalDate.of(2027, 1, 5));
+        task.setEventTime(LocalTime.of(17, 0));
+        assertThat(LeadTaskService.reminderText(task)).isEqualTo("Deadline 5 Jan 2027, 5:00 pm");
+        task.setDescription(" Call the parents ");
+        assertThat(LeadTaskService.reminderText(task)).isEqualTo("Deadline 5 Jan 2027, 5:00 pm \u00b7 Call the parents");
     }
 
     @Test

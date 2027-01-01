@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,7 +31,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Tasks on a lead: a reminder with a deadline that the marketing team gives to somebody of the staff. That person is told at
- * once, again when the deadline is changed, and, as with every reminder, when the time has come.
+ * once, again when the deadline is changed, and an hour before it. Who gave the task is told when it is done.
  */
 @Service
 public class LeadTaskService {
@@ -41,6 +42,11 @@ public class LeadTaskService {
     public static final String TASK = "TASK";
 
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH);
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
+    /** So long before the deadline the person is reminded. */
+    private static final int REMIND_BEFORE_MINUTES = 60;
 
     private final DatabaseClient db;
     private final SupportStaffService leads;
@@ -131,6 +137,22 @@ public class LeadTaskService {
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose somebody who can open this lead")));
     }
 
+    /** Sets when the reminder for the deadline goes out. */
+    public static void remindInTime(CrmEvent task) {
+        task.setRemindBeforeMinutes(remindBefore(deadline(task.getEventDate(), task.getEventTime()), LocalDateTime.now(INDIA)));
+    }
+
+    /** An hour before; for a deadline that is nearer than that, at the deadline itself. */
+    static int remindBefore(LocalDateTime deadline, LocalDateTime now) {
+        return deadline.isAfter(now.plusMinutes(REMIND_BEFORE_MINUTES)) ? REMIND_BEFORE_MINUTES : 0;
+    }
+
+    /** What the reminder before the deadline says. */
+    static String reminderText(CrmEvent task) {
+        String text = Objects.toString(task.getDescription(), "").trim();
+        return "Deadline " + when(deadline(task.getEventDate(), task.getEventTime())) + (text.isEmpty() ? "" : " \u00b7 " + text);
+    }
+
     /** A new task: for the history, and for the person who has to do it. */
     public Mono<Void> given(CrmEvent task, String by) {
         return tell(task, by, null);
@@ -147,6 +169,12 @@ public class LeadTaskService {
         LocalDateTime deadline = deadline(old.getEventDate(), old.getEventTime());
         String next = Objects.toString(changes.getUserId(), "").trim();
         boolean samePerson = next.isEmpty() || next.equalsIgnoreCase(person);
+        LocalDateTime wanted = deadline(
+            changes.getEventDate() == null ? old.getEventDate() : changes.getEventDate(),
+            changes.getEventTime() == null ? old.getEventTime() : changes.getEventTime()
+        );
+        // Without a new deadline the time of the reminder stays; what the page leaves out comes in as 15 minutes
+        changes.setRemindBeforeMinutes(isTask(old) && !deadline.equals(wanted) ? remindBefore(wanted, LocalDateTime.now(INDIA)) : null);
         Mono<Void> give = samePerson
             ? Mono.empty()
             : checkAssignee(old.getCandidateId(), next).flatMap(login ->
@@ -163,6 +191,43 @@ public class LeadTaskService {
                 boolean moved = !deadline.equals(deadline(saved.getEventDate(), saved.getEventTime()));
                 return moved ? tell(saved, by, deadline).thenReturn(saved) : Mono.just(saved);
             });
+    }
+
+    /** The task is done: for the history, and for the person who gave it. */
+    public Mono<Void> completed(CrmEvent task, String by) {
+        String text = Objects.toString(task.getDescription(), "").trim();
+        return names(task, by)
+            .flatMap(n -> {
+                LeadActivityDTO line = new LeadActivityDTO();
+                line.setLeadId(task.getCandidateId());
+                line.setActionType("DATA_MODIFY");
+                line.setFieldName("task");
+                line.setSummary("Task completed");
+                line.setDetails(text);
+                return log(line)
+                    .then(Mono.defer(() -> giver(task)))
+                    // Nobody needs a message about what they did themselves
+                    .filter(giver -> !giver.equalsIgnoreCase(by))
+                    .flatMap(giver -> send(task, giver, "Task completed by " + n.by(), lead(n) + (text.isEmpty() ? "" : " \u00b7 " + text)));
+            })
+            .onErrorResume(e -> warn("message", e));
+    }
+
+    /** Who gave the task; nobody when that person has left. */
+    private Mono<String> giver(CrmEvent task) {
+        return db
+            .sql("SELECT u.login FROM lead_reminder_setter m JOIN jhi_user u ON LOWER(u.login) = m.login AND u.activated WHERE m.event_id = :id")
+            .bind("id", task.getId())
+            .map((row, meta) -> row.get("login", String.class))
+            .first();
+    }
+
+    private Mono<Void> log(LeadActivityDTO line) {
+        return activities.logActivity(line).then().onErrorResume(e -> warn("history", e));
+    }
+
+    private static String lead(Names n) {
+        return ((n.number() == null ? "Lead" : "Lead #" + n.number()) + " " + n.lead()).trim();
     }
 
     private static LocalDateTime deadline(LocalDate date, LocalTime time) {
@@ -211,23 +276,22 @@ public class LeadTaskService {
                 line.setFieldName("task");
                 line.setSummary(before == null ? "Task given to " + n.to() : "Deadline changed for " + n.to());
                 line.setDetails(before == null ? "Deadline " + deadline + (text.isEmpty() ? "" : "\n" + text) : when(before) + " to " + deadline);
-                Mono<Void> history = activities.logActivity(line).then().onErrorResume(e -> warn("history", e));
                 // Nobody needs a message about what they did themselves
-                return by.equalsIgnoreCase(task.getUserId()) ? history : history.then(Mono.defer(() -> send(task, n, before == null, deadline, text)));
+                if (by.equalsIgnoreCase(task.getUserId())) return log(line);
+                String title = before == null ? "New task from " + n.by() : "Deadline changed by " + n.by();
+                String body = lead(n) + " \u00b7 Deadline " + deadline + (text.isEmpty() ? "" : " \u00b7 " + text);
+                return log(line).then(Mono.defer(() -> send(task, task.getUserId(), title, body)));
             })
             .onErrorResume(e -> warn("message", e));
     }
 
-    private Mono<Void> send(CrmEvent task, Names n, boolean isNew, String deadline, String text) {
-        String title = isNew ? "New task from " + n.by() : "Deadline changed by " + n.by();
-        String lead = ((n.number() == null ? "Lead" : "Lead #" + n.number()) + " " + n.lead()).trim();
-        String body = lead + " \u00b7 Deadline " + deadline + (text.isEmpty() ? "" : " \u00b7 " + text);
+    private Mono<Void> send(CrmEvent task, String login, String title, String body) {
         String token = LeadIdCrypto.encrypt(task.getCandidateId());
         // The lead, and then something of its own: each change is a message of its own
         String ref = token + "." + UUID.randomUUID().toString().substring(0, 8);
         try {
             push.sendPushNotification(
-                task.getUserId(),
+                login,
                 title,
                 body,
                 Map.of(
@@ -244,7 +308,7 @@ public class LeadTaskService {
             LOG.warn("Task push was not sent: {}", e.getMessage());
         }
         CrmNotification message = new CrmNotification();
-        message.setUserId(task.getUserId());
+        message.setUserId(login);
         message.setTitle(title);
         message.setMessage(body);
         message.setType(TASK);

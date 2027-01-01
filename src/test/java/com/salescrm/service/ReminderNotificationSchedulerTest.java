@@ -90,6 +90,34 @@ class ReminderNotificationSchedulerTest {
     }
 
     @Test
+    void aTaskIsRemindedBeforeItsDeadlineAndTheMessageSaysWhenThatIs() {
+        CrmEventRepository events = mock(CrmEventRepository.class);
+        CrmNotificationService notifications = mock(CrmNotificationService.class);
+        CrmEvent near = due(42L, "Task: Near");
+        CrmEvent later = due(42L, "Task: Later");
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Kolkata"));
+        for (CrmEvent task : java.util.List.of(near, later)) {
+            LocalDateTime deadline = now.plusMinutes(task == near ? 50 : 70);
+            task.setEventType("TASK");
+            task.setDescription("Call the parents");
+            task.setEventDate(deadline.toLocalDate());
+            task.setEventTime(deadline.toLocalTime());
+            task.setRemindBeforeMinutes(60);
+        }
+        when(events.findPendingReminders(any())).thenReturn(Flux.just(near, later));
+        when(events.claimForDispatch(any())).thenReturn(Mono.just(1));
+        when(notifications.createNotification(any())).thenAnswer(i -> Mono.just(i.getArgument(0)));
+
+        new ReminderNotificationScheduler(events, mock(CrmNotificationRepository.class), notifications, null, null, null, null)
+            .scanAndDispatchReminders();
+
+        ArgumentCaptor<CrmNotification> sent = ArgumentCaptor.forClass(CrmNotification.class);
+        verify(notifications, times(1)).createNotification(sent.capture());
+        assertThat(sent.getValue().getTitle()).isEqualTo("Task: Near");
+        assertThat(sent.getValue().getMessage()).startsWith("Deadline ").endsWith("Call the parents");
+    }
+
+    @Test
     void aReminderAlreadyClaimedElsewhereIsNotSentAgain() {
         CrmEventRepository events = mock(CrmEventRepository.class);
         CrmNotificationService notifications = mock(CrmNotificationService.class);

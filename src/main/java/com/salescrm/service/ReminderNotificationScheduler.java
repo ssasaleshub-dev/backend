@@ -69,6 +69,10 @@ public class ReminderNotificationScheduler {
         this.crmEmailService = crmEmailService;
     }
 
+    private static int remindBeforeOf(CrmEvent event) {
+        return event.getRemindBeforeMinutes() != null ? event.getRemindBeforeMinutes() : 0;
+    }
+
     /**
      * Run every 30 seconds to evaluate pending reminders.
      */
@@ -87,8 +91,7 @@ public class ReminderNotificationScheduler {
                 LocalTime eventTime = event.getEventTime() != null ? event.getEventTime() : LocalTime.of(9, 0);
                 LocalDateTime eventDateTime = LocalDateTime.of(eventDate, eventTime);
 
-                int remindBefore = event.getRemindBeforeMinutes() != null ? event.getRemindBeforeMinutes() : 0;
-                LocalDateTime triggerTime = eventDateTime.minusMinutes(remindBefore);
+                LocalDateTime triggerTime = eventDateTime.minusMinutes(remindBeforeOf(event));
 
                 // If triggerTime <= now and event is not older than 7 days
                 return !now.isBefore(triggerTime) && !now.isAfter(eventDateTime.plusDays(7));
@@ -110,7 +113,8 @@ public class ReminderNotificationScheduler {
                 } else if (cleanCandidate != null && !cleanCandidate.isBlank() && !cleanCandidate.equalsIgnoreCase(title)) {
                     tempMessage = cleanCandidate;
                 }
-                final String message = tempMessage;
+                // The reminder for a task comes before its deadline, so it says when that is
+                final String message = LeadTaskService.isTask(event) && remindBeforeOf(event) > 0 ? LeadTaskService.reminderText(event) : tempMessage;
 
                 String ownerId = (event.getUserId() != null && !event.getUserId().isBlank()) ? event.getUserId() : "admin";
                 // Reference the reminder itself, not the lead: a lead can have many reminders, and each
