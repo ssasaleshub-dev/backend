@@ -17,7 +17,7 @@ class LeadTaskServiceTest {
     private static final Instant CREATED = Instant.parse("2026-12-20T10:00:00Z");
 
     private static Person person(String login, String... roles) {
-        return new Person(login, login.toUpperCase(), Set.of(roles));
+        return new Person(login, login.toUpperCase(), null, Set.of(roles));
     }
 
     private static List<String> logins(LeadRow lead, Instant cutoff) {
@@ -32,12 +32,18 @@ class LeadTaskServiceTest {
     }
 
     @Test
-    void aTaskGoesOnlyToStaffAndAdminsWhoCanOpenTheLead() {
-        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", null, CREATED, null), null)).containsExactly("ranjani", "boss");
+    void aTaskGoesOnlyToStaffWhoCanOpenTheLead() {
+        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", null, CREATED, null), null)).containsExactly("ranjani");
         // The responsible person can open it whatever its program is
-        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "Ravi", CREATED, null), null)).containsExactly("ranjani", "ravi", "boss");
+        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "Ravi", CREATED, null), null)).containsExactly("ranjani", "ravi");
         // Older than what staff may see
-        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, null), CREATED.plusSeconds(1))).containsExactly("boss");
+        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, null), CREATED.plusSeconds(1))).isEmpty();
+    }
+
+    @Test
+    void theSupportPersonOfTheLeadComesAfterTheStaff() {
+        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, "sam"), null)).containsExactly("ranjani", "sam");
+        assertThat(logins(new LeadRow(1L, "A", "WORK_VISA", "ranjani", CREATED, "other"), null)).containsExactly("ranjani");
     }
 
     @Test

@@ -70,22 +70,23 @@ public class LeadTaskService {
     }
 
     /** Somebody a task can be given to. */
-    public record Assignee(String login, String name, boolean admin) {}
+    public record Assignee(String login, String name, String imageUrl) {}
 
-    record Person(String login, String name, Set<String> roles) {}
+    record Person(String login, String name, String imageUrl, Set<String> roles) {}
 
-    /** Active staff and admins who can open this lead; the admins last. */
+    /** Active staff who can open this lead, and then its support person. */
     public Mono<List<Assignee>> assignees(Long leadId) {
         Mono<List<Person>> people = db
             .sql(
-                "SELECT u.login, u.first_name, u.last_name, STRING_AGG(a.authority_name, ',') AS roles FROM jhi_user u" +
+                "SELECT u.login, u.first_name, u.last_name, u.image_url, STRING_AGG(a.authority_name, ',') AS roles FROM jhi_user u" +
                 " JOIN jhi_user_authority a ON a.user_id = u.id WHERE u.activated" +
-                " GROUP BY u.id, u.login, u.first_name, u.last_name ORDER BY u.first_name, u.login"
+                " GROUP BY u.id, u.login, u.first_name, u.last_name, u.image_url ORDER BY u.first_name, u.login"
             )
             .map((row, meta) ->
                 new Person(
                     row.get("login", String.class),
                     name(row.get("first_name", String.class), row.get("last_name", String.class), row.get("login", String.class)),
+                    row.get("image_url", String.class),
                     Set.copyOf(Arrays.asList(row.get("roles", String.class).split(",")))
                 )
             )
@@ -101,14 +102,17 @@ public class LeadTaskService {
 
     static List<Assignee> whoCanOpen(LeadRow lead, List<Person> people, Instant cutoff) {
         List<Assignee> staff = new ArrayList<>();
-        List<Assignee> admins = new ArrayList<>();
+        List<Assignee> support = new ArrayList<>();
         for (Person p : people) {
             LeadAccessScope scope = new LeadAccessScope(p.login(), p.roles(), cutoff);
-            // Support staff are not shown to the marketing team, and the marketing team gets no tasks
-            if (scope.isSupport() || scope.isMarketing() || !scope.canAccess(lead.visaType(), lead.assignedTo(), lead.created())) continue;
-            (scope.isAdmin() ? admins : staff).add(new Assignee(p.login(), p.name(), scope.isAdmin()));
+            // Admins and the marketing team get no tasks; support staff can open only the leads given to them
+            if (scope.isAdmin() || scope.isMarketing()) continue;
+            boolean canOpen = scope.isSupport()
+                ? p.login().equalsIgnoreCase(lead.support())
+                : scope.canAccess(lead.visaType(), lead.assignedTo(), lead.created());
+            if (canOpen) (scope.isSupport() ? support : staff).add(new Assignee(p.login(), p.name(), p.imageUrl()));
         }
-        staff.addAll(admins);
+        staff.addAll(support);
         return staff;
     }
 
