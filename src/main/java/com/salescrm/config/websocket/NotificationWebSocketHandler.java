@@ -138,6 +138,8 @@ public class NotificationWebSocketHandler implements WebSocketHandler {
             data.put("url", "/attendance");
         } else if ("EVENT".equals(refType) || "REMINDER".equals(notifType)) {
             data.put("url", "/calendar");
+        } else if ("TASK".equals(notifType) && !refId.isEmpty()) {
+            data.put("url", "/leads/" + refId.split("\\.")[0]);
         } else if ("LEAD".equals(refType) && refId.matches("\\d+")) {
             data.put("url", "/leads/" + refId);
         } else if ("LEAD".equals(refType) || "LEAD_BATCH".equals(refType) || "NEW_LEAD".equals(notifType) || "LEAD_ASSIGNED".equals(notifType)) {

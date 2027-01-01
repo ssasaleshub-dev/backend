@@ -31,7 +31,7 @@ class LeadOverviewResourceTest {
 
     @Test
     void givesTheLeadOrNotFound() {
-        var overview = new LeadOverviewService.Overview(new LeadDetailedDTO(), List.of(), List.of(), List.of());
+        var overview = new LeadOverviewService.Overview(new LeadDetailedDTO(), List.of(), List.of(), List.of(), List.of());
         when(access.requireSeesAllLeads()).thenReturn(Mono.empty());
         when(service.find(958L)).thenReturn(Mono.just(overview));
         when(service.find(959L)).thenReturn(Mono.empty());

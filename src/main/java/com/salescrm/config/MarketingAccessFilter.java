@@ -63,10 +63,16 @@ class MarketingAccessFilter implements WebFilter {
         "/api/lead-people",
         "/api/support-staff",
         "/api/users",
-        "/api/reminder-tones"
+        "/api/reminder-tones",
+        // Their own Google account, for the buttons below
+        "/api/integrations/google/status",
+        "/api/integrations/google/auth-url"
     );
 
-    /** What the Edit buttons on the page of one lead save, and its line in the history. Not who is responsible for the lead. */
+    /**
+     * What the Edit buttons on the page of one lead save, and its line in the history; and its Send Email and Google Meet buttons.
+     * Not who is responsible for the lead.
+     */
     private static final ServerWebExchangeMatcher CHANGE = new OrServerWebExchangeMatcher(
         pathMatchers(
             HttpMethod.PATCH,
@@ -78,7 +84,10 @@ class MarketingAccessFilter implements WebFilter {
             "/api/customers/*"
         ),
         pathMatchers(HttpMethod.PUT, "/api/leads/*/follow-ups"),
-        pathMatchers(HttpMethod.POST, "/api/lead-preferences", "/api/leads/*/activities", "/api/leads/*/call-texts/*")
+        pathMatchers(HttpMethod.POST, "/api/lead-preferences", "/api/leads/*/activities", "/api/leads/*/call-texts/*"),
+        pathMatchers(HttpMethod.POST, "/api/leads/*/emails", "/api/integrations/google/send", "/api/integrations/google/meet"),
+        // The Create button on the Leads page; the server picks the responsible person
+        pathMatchers(HttpMethod.POST, "/api/leads", "/api/customers")
     );
 
     private static final ServerWebExchangeMatcher OPEN = new OrServerWebExchangeMatcher(OWN, READ, CHANGE);

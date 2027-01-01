@@ -112,6 +112,14 @@ public class EventResource {
         .comparing(CrmEvent::getEventDate, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
         .thenComparing(CrmEvent::getEventTime, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
 
+    @Autowired(required = false)
+    private com.salescrm.service.LeadTaskService leadTaskService;
+
+    /** A task that the marketing team gives to somebody of the staff. Everything else stays a plain reminder. */
+    private boolean isTask(CrmEvent event) {
+        return leadTaskService != null && com.salescrm.service.LeadTaskService.isTask(event);
+    }
+
     /** Who set a lead reminder that belongs to someone else, so that an admin gets it too. */
     private Mono<CrmEvent> noteSetter(CrmEvent saved) {
         if (supportStaffService == null || saved.getCandidateId() == null) {
@@ -119,7 +127,7 @@ public class EventResource {
         }
         return leadAccessService
             .currentScope()
-            .filter(scope -> scope.isAdmin() && !scope.getLogin().equalsIgnoreCase(saved.getUserId()))
+            .filter(scope -> (scope.isAdmin() || isTask(saved)) && !scope.getLogin().equalsIgnoreCase(saved.getUserId()))
             .flatMap(scope -> supportStaffService.saveSetter(saved.getId(), scope.getLogin()))
             .thenReturn(saved);
     }
@@ -220,7 +228,9 @@ public class EventResource {
             } else {
                 owner = self;
             }
-            return guard.thenReturn(owner);
+            return isTask(event)
+                ? guard.then(Mono.defer(() -> leadTaskService.checkAssignee(event.getCandidateId(), owner)))
+                : guard.thenReturn(owner);
         });
 
         return userResolver.flatMap(userId -> {
@@ -234,7 +244,7 @@ public class EventResource {
                 Instant endInstant = startInstant.plusSeconds(1800);
                 String type = event.getEventType() != null ? event.getEventType().toUpperCase() : "";
                 String title = event.getTitle() != null ? event.getTitle().toLowerCase() : "";
-                boolean wantsMeet = (event.getMeetingLink() == null || event.getMeetingLink().isBlank()) &&
+                boolean wantsMeet = !isTask(event) && (event.getMeetingLink() == null || event.getMeetingLink().isBlank()) &&
                     (type.contains("MEET") || type.contains("DEMO") || type.contains("CONSULT") || title.contains("meet") || title.contains("demo"));
 
                 if (wantsMeet) {
@@ -257,9 +267,14 @@ public class EventResource {
             return meetEnhancer.flatMap(ev -> crmEventService
                 .createEvent(ev)
                 .flatMap(this::noteSetter)
+                .flatMap(result ->
+                    isTask(result)
+                        ? leadAccessService.currentScope().flatMap(scope -> leadTaskService.given(result, scope.getLogin())).thenReturn(result)
+                        : Mono.just(result)
+                )
                 .map(result -> {
                     try {
-                        if (leadActivityService != null && result.getCandidateId() != null) {
+                        if (leadActivityService != null && result.getCandidateId() != null && !isTask(result)) {
                             LeadActivityDTO act = new LeadActivityDTO();
                             act.setLeadId(result.getCandidateId());
                             act.setUserName(result.getUserId() != null ? result.getUserId() : "Staff");
@@ -321,9 +336,24 @@ public class EventResource {
                     ? leadAccessService.checkLeadAccess(event.getCandidateId()).thenReturn(existing)
                     : Mono.just(existing)
             )
-            .flatMap(existing -> crmEventService.updateEvent(id, event))
+            .flatMap(existing -> saveChanges(existing, event))
             .map(ResponseEntity::ok)
             .defaultIfEmpty(ResponseEntity.notFound().build());
+    }
+
+    /** A new deadline of a task, or one that the marketing team sets for somebody else, is told to that person. */
+    private Mono<CrmEvent> saveChanges(CrmEvent existing, CrmEvent event) {
+        if (leadTaskService == null || existing.getCandidateId() == null) {
+            return crmEventService.updateEvent(existing.getId(), event);
+        }
+        return leadAccessService.currentScope().flatMap(scope -> {
+            if (!scope.isMarketing()) {
+                event.setUserId(null); // only the marketing team gives a task to another person here
+            }
+            return scope.isMarketing() || isTask(existing)
+                ? leadTaskService.change(existing, event, scope.getLogin(), () -> crmEventService.updateEvent(existing.getId(), event))
+                : crmEventService.updateEvent(existing.getId(), event);
+        });
     }
 
     /**

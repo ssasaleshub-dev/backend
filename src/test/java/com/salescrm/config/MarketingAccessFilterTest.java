@@ -69,6 +69,7 @@ class MarketingAccessFilterTest {
             "/api/attendance/biometric/pending",
             "/api/notifications",
             "/api/accounts",
+            "/api/integrations/google/sheets",
             "/services/anything",
         }) {
             assertThat(passes("maya", path)).as(path).isZero();
@@ -92,6 +93,8 @@ class MarketingAccessFilterTest {
             "/api/messages/p2p/3",
             "/api/attendance/today",
             "/api/reminder-tones/preference",
+            "/api/integrations/google/status",
+            "/api/integrations/google/auth-url",
         }) {
             assertThat(passes("maya", path)).as(path).isEqualTo(1);
         }
@@ -114,6 +117,11 @@ class MarketingAccessFilterTest {
         assertThat(passes("maya", HttpMethod.POST, "/api/lead-preferences")).isEqualTo(1);
         assertThat(passes("maya", HttpMethod.POST, "/api/leads/5/activities")).isEqualTo(1);
         assertThat(passes("maya", HttpMethod.POST, "/api/leads/5/call-texts/3")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/leads/5/emails")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/leads")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/customers")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/integrations/google/send")).isEqualTo(1);
+        assertThat(passes("maya", HttpMethod.POST, "/api/integrations/google/meet")).isEqualTo(1);
 
         for (String path : new String[] {
             "/api/leads/5/assign",
@@ -126,6 +134,7 @@ class MarketingAccessFilterTest {
         }
         for (String path : new String[] {
             "/api/leads/5",
+            "/api/customers/5",
             "/api/leads/5/documents/3",
             "/api/leads/5/call-texts/3",
             "/api/call-logs/3/recording",
@@ -133,11 +142,12 @@ class MarketingAccessFilterTest {
             assertThat(passes("maya", HttpMethod.DELETE, path)).as(path).isZero();
         }
         for (String path : new String[] {
-            "/api/leads",
+            "/api/leads/import/file",
             "/api/leads/5/documents",
-            "/api/leads/5/emails",
+            "/api/integrations/google/disconnect",
+            "/api/integrations/google/exchange-code",
+            "/api/integrations/google/sheets/x/import",
             "/api/leads/5/recordings",
-            "/api/customers",
             "/api/reminder-tones",
         }) {
             assertThat(passes("maya", HttpMethod.POST, path)).as(path).isZero();
