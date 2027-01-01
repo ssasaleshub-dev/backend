@@ -63,11 +63,11 @@ class GroqClientTest {
     void cutsLongCallsBetweenLinesAndLosesNothing() {
         String line = "word ".repeat(40).trim();
         String call = String.join("\n", java.util.Collections.nCopies(40, line));
-        List<String> parts = GroqClient.parts(call);
+        List<String> parts = GroqClient.parts(call, 2500);
         assertThat(parts).hasSizeGreaterThan(2).allMatch(p -> p.length() <= 2500);
         assertThat(String.join("\n", parts)).isEqualTo(call);
-        assertThat(String.join("", GroqClient.parts("x".repeat(6000)))).hasSize(6000);
-        assertThat(GroqClient.parts("  ")).isEmpty();
+        assertThat(String.join("", GroqClient.parts("x".repeat(6000), 2500))).hasSize(6000);
+        assertThat(GroqClient.parts("  ", 2500)).isEmpty();
     }
 
     @Test
@@ -77,6 +77,24 @@ class GroqClientTest {
         assertThat(client("k").toEnglish("வணக்கம்").block(Duration.ofSeconds(10))).isEqualTo("Hello");
         assertThat(asked).hasSize(2);
         assertThat(asked.get(0).headers().getFirst("Authorization")).isEqualTo("Bearer k");
+    }
+
+    @Test
+    void aSummaryIsAFewPlainPoints() {
+        answers.add(says("- **Client** has a BE.\\n2. Salary is 1.5 lakhs.\\n\\n1.5 years in Chennai."));
+        assertThat(client("k").summarize("Hello").block()).isEqualTo("Client has a BE.\nSalary is 1.5 lakhs.\n1.5 years in Chennai.");
+        assertThat(asked).hasSize(1);
+        assertThat(GroqClient.points("a\nb\nc\nd\ne\nf")).isEqualTo("a\nb\nc\nd\ne");
+    }
+
+    @Test
+    void aVeryLongCallIsSummarizedInPartsAndThenAsOne() {
+        answers.add(says("First part"));
+        answers.add(busy("0.2"));
+        answers.add(says("Second part"));
+        answers.add(says("Both parts"));
+        assertThat(client("k").summarize("word ".repeat(4000)).block(Duration.ofSeconds(10))).isEqualTo("Both parts");
+        assertThat(asked).hasSize(4);
     }
 
     @Test

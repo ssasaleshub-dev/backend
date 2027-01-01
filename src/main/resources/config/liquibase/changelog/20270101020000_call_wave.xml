@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- How loud a recorded call is, a sign for every tenth of a second, for the player to draw. Only a new table; a deleted call
+         takes its row along. recording_url: the recording that was measured, so that a new one is measured again. wave NULL: not
+         measured yet, or it cannot be. The server starts without the table if it cannot be made: then only the waves are missing. -->
+    <changeSet id="20270101020000-1" author="salescrm" failOnError="false">
+        <sql>
+            CREATE TABLE call_wave (
+                call_log_id   BIGINT PRIMARY KEY REFERENCES call_log (id) ON DELETE CASCADE,
+                recording_url VARCHAR(1000) NOT NULL,
+                wave          TEXT,
+                tries         INTEGER NOT NULL DEFAULT 0,
+                next_try_at   TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE call_wave;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

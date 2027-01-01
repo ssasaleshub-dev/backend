@@ -25,6 +25,7 @@ class CallTranscriptServiceTest {
             mock(GroqClient.class),
             own,
             mock(PrivateFileLinks.class),
+            mock(CallWaveService.class),
             mock(ReactiveTransactionManager.class)
         );
 

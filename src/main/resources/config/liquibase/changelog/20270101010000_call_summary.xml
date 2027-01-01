@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- A few short points about the call, one per line. NULL: still to be made; empty: none (the text is short, or it did not work).
+         From DONE on, tries and next_try_at count for the summary. Short texts get none. -->
+    <changeSet id="20270101010000-1" author="salescrm" failOnError="false">
+        <sql>ALTER TABLE call_transcript ADD COLUMN summary TEXT;</sql>
+        <sql>UPDATE call_transcript SET tries = 0, summary = CASE WHEN length(english) &lt;= 300 THEN '' END WHERE state = 'DONE';</sql>
+        <sql>CREATE INDEX idx_call_transcript_summary ON call_transcript (next_try_at) WHERE state = 'DONE' AND summary IS NULL;</sql>
+        <rollback>
+            <sql>ALTER TABLE call_transcript DROP COLUMN summary;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

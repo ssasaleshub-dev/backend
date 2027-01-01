@@ -1,4 +1,7 @@
-"""POST /text {"url": ...} -> {"tamil": ...}. One recording at a time, only for the CRM next to it."""
+"""POST /text {"url": ...} -> {"tamil": ...}, POST /wave {"url": ...} -> {"wave": ...}.
+
+One recording at a time, only for the CRM next to it.
+"""
 
 import json
 import select
@@ -17,11 +20,11 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30
 
     def do_GET(self):
-        self.answer(200 if self.path == "/health" else 404, {})
+        self.answer(200 if self.path == "/health" else 404, {"wave": True})
 
     def do_POST(self):
         size = self.headers.get("Content-Length", "")
-        if self.path != "/text" or not size.isdigit() or int(size) > 8192:
+        if self.path not in ("/text", "/wave") or not size.isdigit() or int(size) > 8192:
             return self.answer(400, {})
         try:
             url = json.loads(self.rfile.read(int(size)))["url"]
@@ -29,17 +32,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             return self.answer(400, {})
-        if not one_at_a_time.acquire(blocking=False):
+        # A moment for the one before, when the CRM has just stopped waiting for it
+        if not one_at_a_time.acquire(timeout=3):
             return self.answer(503, {})
         try:
-            status, result = self.work(url)
+            status, result = self.work(url, self.path[1:])
         finally:
             one_at_a_time.release()
         self.answer(status, result)
 
-    def work(self, url):
+    def work(self, url, job):
         start = time.monotonic()
-        worker = subprocess.Popen([sys.executable, "/app/work.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        worker = subprocess.Popen([sys.executable, "/app/work.py", job], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         output = []
         reader = threading.Thread(target=lambda: output.append(worker.stdout.read()), daemon=True)
         try:
@@ -48,17 +52,17 @@ class Handler(BaseHTTPRequestHandler):
             worker.stdin.close()
             while worker.poll() is None:
                 if time.monotonic() - start > MAX_WORK_SECONDS:
-                    return self.told(start, 504, {})
+                    return self.told(job, start, 504, {})
                 if self.caller_is_gone():
-                    return self.told(start, 499, {})
+                    return self.told(job, start, 499, {})
                 time.sleep(0.3)
             reader.join(10)
             if worker.returncode != 0:
-                return self.told(start, 500, {})
+                return self.told(job, start, 500, {})
             result = json.loads(output[0])
-            return self.told(start, 422 if "problem" in result else 200, result)
+            return self.told(job, start, 422 if "problem" in result else 200, result)
         except (OSError, ValueError, IndexError):
-            return self.told(start, 500, {})
+            return self.told(job, start, 500, {})
         finally:
             worker.kill()
             worker.wait()
@@ -72,9 +76,9 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
     @staticmethod
-    def told(start, status, result):
+    def told(job, start, status, result):
         """Never what was said, and not which recording."""
-        print(f"recording: {status} {result.get('problem', '')} after {time.monotonic() - start:.0f} s", flush=True)
+        print(f"{job}: {status} {result.get('problem', '')} after {time.monotonic() - start:.0f} s", flush=True)
         return status, result
 
     def answer(self, status, body):

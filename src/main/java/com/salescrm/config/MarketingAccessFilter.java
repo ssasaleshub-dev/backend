@@ -58,6 +58,7 @@ class MarketingAccessFilter implements WebFilter {
         "/api/leads/*/overview",
         "/api/leads/*/call-logs",
         "/api/leads/*/call-texts",
+        "/api/call-waves",
         "/api/leads/*/documents",
         "/api/leads/*/emails",
         "/api/lead-people",

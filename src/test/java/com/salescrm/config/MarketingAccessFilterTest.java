@@ -85,6 +85,7 @@ class MarketingAccessFilterTest {
             "/api/leads/5/overview",
             "/api/leads/5/call-logs",
             "/api/leads/5/call-texts",
+            "/api/call-waves",
             "/api/leads/5/documents",
             "/api/leads/5/emails",
             "/api/lead-people",

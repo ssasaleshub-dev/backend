@@ -36,6 +36,26 @@ class OwnCallTextClientTest {
     }
 
     @Test
+    void measuresOnlyWhenTheProgramSaysItCan() {
+        OwnCallTextClient own = client("http://call-text:8000");
+        answers.add(says(HttpStatus.OK, "{}"));
+        own.check().block();
+        assertThat(own.canMeasure()).isFalse();
+        answers.add(says(HttpStatus.OK, "{\"wave\":true}"));
+        own.check().block();
+        assertThat(own.canMeasure()).isTrue();
+        answers.add(says(HttpStatus.OK, "{\"wave\":\"00az\"}"));
+        assertThat(own.wave("https://a/b.m4a").block()).isEqualTo("00az");
+        answers.add(says(HttpStatus.SERVICE_UNAVAILABLE, "{}"));
+        assertThatThrownBy(() -> own.wave("https://a/b.m4a").block()).isInstanceOfSatisfying(OwnCallTextClient.Refused.class, e ->
+            assertThat(e.isBusy()).isTrue()
+        );
+        answers.add(Mono.error(new java.net.UnknownHostException("call-text")));
+        own.check().block();
+        assertThat(own.canMeasure()).isFalse();
+    }
+
+    @Test
     void isNeverAskedWithoutAnAddress() {
         assertThat(client(" ").check().block()).isFalse();
     }

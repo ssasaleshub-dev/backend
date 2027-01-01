@@ -1,5 +1,7 @@
 """One recording: reads its address from stdin, prints {"tamil": ...}, a line per sentence.
 
+As "work.py wave" it prints {"wave": ...} instead: how loud the recording is, for the CRM to draw.
+
 A process of its own for every recording: whatever goes wrong here ends here, and all memory is given back afterwards.
 """
 
@@ -19,6 +21,8 @@ THREADS = 2
 RATE = 16000
 PART = 8 * RATE
 PAD = RATE // 2
+WAVE_PER_SECOND = 10
+WAVE_SIGNS = "0123456789abcdefghijklmnopqrstuvwxyz"
 MODELS = "/models"
 SOUND = "aac,amr,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav"
 
@@ -57,8 +61,8 @@ def download(url, target):
         link.close()
 
 
-def sound(file):
-    """The recording in small pieces, quiet voices made louder. Never the whole call in memory."""
+def sound(file, louder=True):
+    """The recording in small pieces, quiet voices made louder if wanted. Never the whole call in memory."""
     import av
 
     try:
@@ -77,7 +81,7 @@ def sound(file):
                         ),
                         graph.add("aresample", str(RATE)),
                         graph.add("aformat", f"sample_fmts=flt:channel_layouts=mono:sample_rates={RATE}"),
-                        graph.add("dynaudnorm", "f=500:g=31:m=8:p=0.7"),
+                        *([graph.add("dynaudnorm", "f=500:g=31:m=8:p=0.7")] if louder else []),
                         graph.add("aformat", f"sample_fmts=flt:channel_layouts=mono:sample_rates={RATE}"),
                         graph.add("abuffersink"),
                     ]
@@ -99,6 +103,28 @@ def pulled(graph):
             yield graph.pull().to_ndarray().reshape(-1)
         except (av.error.BlockingIOError, av.error.EOFError):
             return
+
+
+def wave(pieces):
+    """One sign for every tenth of a second: 0 is silence, z as loud as the loud voices of this call."""
+    import numpy
+
+    step = RATE // WAVE_PER_SECOND
+    rest, loud = numpy.zeros(0, "float32"), []
+    for piece in pieces:
+        rest = numpy.concatenate((rest, piece))
+        whole = len(rest) // step
+        if whole:
+            loud.extend(numpy.sqrt((rest[: whole * step].reshape(whole, step) ** 2).mean(axis=1)))
+            rest = rest[whole * step :]
+        if len(loud) > MAX_SECONDS * WAVE_PER_SECOND:
+            raise BadFile("too long")
+    if not loud:
+        raise BadFile("no sound")
+    decibels = 20 * numpy.log10(numpy.maximum(loud, 1e-6))
+    top = max(numpy.percentile(decibels, 95), -60)
+    levels = numpy.clip((decibels - top + 35) / 35, 0, 1) * (len(WAVE_SIGNS) - 1)
+    return "".join(WAVE_SIGNS[round(level)] for level in levels.tolist())
 
 
 def quietest(sound, first, last):
@@ -222,8 +248,10 @@ def main():
     try:
         with tempfile.TemporaryFile() as file:
             download(url, file)
-            tamil = sentences(hear(sound(file)))
-        result = {"tamil": "\n".join(tamil)}
+            if sys.argv[1:] == ["wave"]:
+                result = {"wave": wave(sound(file, louder=False))}
+            else:
+                result = {"tamil": "\n".join(sentences(hear(sound(file))))}
     except BadFile as e:
         result = {"problem": str(e)}
     json.dump(result, sys.stdout)

@@ -75,4 +75,6 @@
     <include file="config/liquibase/changelog/20261231010000_call_transcript.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20261231020000_call_transcript_again.xml" relativeToChangelogFile="false"/>
     <include file="config/liquibase/changelog/20270101000000_lead_records.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20270101010000_call_summary.xml" relativeToChangelogFile="false"/>
+    <include file="config/liquibase/changelog/20270101020000_call_wave.xml" relativeToChangelogFile="false"/>
 </databaseChangeLog>
