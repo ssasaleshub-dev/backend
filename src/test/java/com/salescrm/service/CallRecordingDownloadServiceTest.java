@@ -62,6 +62,13 @@ class CallRecordingDownloadServiceTest {
     }
 
     @Test
+    void knowsTheFolderOfBothBuckets() {
+        assertThat(CallRecordingDownloadService.keyOf(call("https://x/call-recording/a.m4a", null))).isEqualTo("call-recording/a.m4a");
+        assertThat(CallRecordingDownloadService.keyOf(call("https://x/y", "call-recording/a.m4a"))).isEqualTo("call-recording/a.m4a");
+        assertThat(CallRecordingDownloadService.keyOf(call("https://x/call-recordings/a.m4a", null))).isEqualTo("call-recordings/a.m4a");
+    }
+
+    @Test
     void onlyRecordingsCanBeDownloaded() {
         assertThat(CallRecordingDownloadService.keyOf(call("https://x/y", "documents/passport.pdf"))).isNull();
         assertThat(CallRecordingDownloadService.keyOf(call("https://x/y", "call-recordings/../documents/a.pdf"))).isNull();

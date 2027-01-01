@@ -8,6 +8,7 @@ import com.salescrm.repository.CustomerRepository;
 import com.salescrm.repository.LeadRepository;
 import com.salescrm.repository.UserRepository;
 import com.salescrm.service.CallLogService;
+import com.salescrm.service.CallRecordingDownloadService;
 import com.salescrm.service.FileStorageService;
 import com.salescrm.service.LeadActivityService;
 import com.salescrm.service.dto.CallLogDTO;
@@ -348,13 +349,7 @@ public class CallLogServiceImpl implements CallLogService {
             return key.trim();
         }
         String url = callLog.getRecordingUrl();
-        if (url != null) {
-            int idx = url.indexOf("call-recordings/");
-            if (idx >= 0) {
-                return url.substring(idx);
-            }
-        }
-        return null;
+        return url == null ? null : CallRecordingDownloadService.keyIn(url);
     }
 
     @Override

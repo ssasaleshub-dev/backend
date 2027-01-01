@@ -6,6 +6,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,7 +21,8 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @Service
 public class CallRecordingDownloadService {
 
-    private static final String FOLDER = "call-recordings/";
+    /** "call-recordings" was the name in the bucket used until January 2027. */
+    private static final Pattern FOLDER = Pattern.compile("call-recordings?/");
     private static final Duration VALID = Duration.ofMinutes(5);
     private static final DateTimeFormatter NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm").withZone(ZoneId.of("Asia/Kolkata"));
 
@@ -75,8 +78,14 @@ public class CallRecordingDownloadService {
         if (url == null || url.isBlank()) return null;
         String key = call.getRecordingKey() != null && !call.getRecordingKey().isBlank()
             ? call.getRecordingKey().trim()
-            : url.substring(Math.max(0, url.indexOf(FOLDER)));
-        return key.startsWith(FOLDER) && !key.contains("..") ? key : null;
+            : keyIn(url);
+        return key != null && FOLDER.matcher(key).lookingAt() && !key.contains("..") ? key : null;
+    }
+
+    /** The part of a recording's link that names the file in the bucket. */
+    public static String keyIn(String url) {
+        Matcher folder = FOLDER.matcher(url);
+        return folder.find() ? url.substring(folder.start()) : null;
     }
 
     /** When the call was, without a name or number. */

@@ -38,8 +38,21 @@ public class FileStorageService {
     /** Largest upload accepted (bytes). */
     static final long MAX_UPLOAD_BYTES = 50L * 1024 * 1024;
 
-    /** Folders the app uploads into. Anything else is rejected. */
-    private static final java.util.Set<String> ALLOWED_FOLDERS = java.util.Set.of("chat", "avatars", "documents", "uploads", "tones", "call-recordings");
+    /** What the app calls a folder, and its name in the bucket. Anything else is rejected. */
+    private static final java.util.Map<String, String> FOLDERS = java.util.Map.of(
+        "call-recordings",
+        "call-recording",
+        "documents",
+        "client-documents",
+        "avatars",
+        "staff-user-asserts",
+        "chat",
+        "chat-files",
+        "tones",
+        "reminder-tones",
+        "uploads",
+        "uploads"
+    );
 
     /**
      * Allowed file extensions and the content type they are stored with. The type is decided here,
@@ -99,7 +112,7 @@ public class FileStorageService {
             extension = originalFilename.substring(dotIdx).toLowerCase();
         }
         String targetFolder = (folder == null || folder.isBlank()) ? "uploads" : folder.trim().toLowerCase();
-        if (!ALLOWED_FOLDERS.contains(targetFolder)) {
+        if (!FOLDERS.containsKey(targetFolder)) {
             return Mono.error(badUpload(org.springframework.http.HttpStatus.BAD_REQUEST, "Unknown upload folder."));
         }
         String contentType = ALLOWED_TYPES.get(extension);
@@ -115,7 +128,7 @@ public class FileStorageService {
         if ("call-recordings".equals(targetFolder) && !contentType.startsWith("audio/") && !contentType.startsWith("video/")) {
             return Mono.error(badUpload(org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Call recordings must be audio files."));
         }
-        String key = targetFolder + "/" + UUID.randomUUID() + extension;
+        String key = FOLDERS.get(targetFolder) + "/" + UUID.randomUUID() + extension;
 
         // Through a temporary file: big uploads would fill the server's memory
         return Mono.usingWhen(

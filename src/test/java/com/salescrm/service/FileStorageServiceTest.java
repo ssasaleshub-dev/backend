@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
@@ -79,8 +80,27 @@ class FileStorageServiceTest {
         assertThat(saved.fileSize()).isEqualTo(size).isEqualTo(50L * 1024 * 1024);
         assertThat(stored.get()).isEqualTo(size);
         assertThat(saved.fileName()).isEqualTo("Call 1.m4a");
-        assertThat(saved.url()).startsWith("https://files.example.test/call-recordings/").endsWith(".m4a");
+        assertThat(saved.url()).startsWith("https://files.example.test/call-recording/").endsWith(".m4a");
         assertThat(tempFiles()).isEqualTo(before);
+    }
+
+    @Test
+    void everyKindOfFileHasItsFolder() {
+        Map.of(
+            "call-recordings",
+            "call-recording/",
+            "documents",
+            "client-documents/",
+            "chat",
+            "chat-files/",
+            "tones",
+            "reminder-tones/"
+        ).forEach((asked, folder) -> {
+            var saved = service.uploadFile(recording(10), asked).block();
+            assertThat(saved.key()).startsWith(folder);
+            assertThat(saved.url()).isEqualTo("https://files.example.test/" + saved.key());
+        });
+        assertThatThrownBy(() -> service.uploadFile(recording(10), "other").block()).hasMessageContaining("Unknown upload folder");
     }
 
     @Test

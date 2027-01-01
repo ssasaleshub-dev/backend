@@ -40,7 +40,7 @@ public class ReminderToneResource {
         String name = body.getOrDefault("name", "").trim();
         String url = body.getOrDefault("url", "").trim();
         String key = body.getOrDefault("fileKey", "").trim();
-        if (name.isEmpty() || url.isEmpty() || !key.startsWith("tones/")) {
+        if (name.isEmpty() || url.isEmpty() || !key.startsWith("reminder-tones/")) {
             return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tone name and an uploaded audio file are required"));
         }
         String shortName = name.length() > 100 ? name.substring(0, 100) : name;
