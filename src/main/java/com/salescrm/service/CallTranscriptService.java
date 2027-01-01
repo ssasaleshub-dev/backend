@@ -57,6 +57,7 @@ public class CallTranscriptService {
     private final DatabaseClient db;
     private final GroqClient groq;
     private final OwnCallTextClient own;
+    private final PrivateFileLinks fileLinks;
     private final TransactionalOperator transaction;
     private final AtomicBoolean working = new AtomicBoolean();
     private final AtomicInteger readers = new AtomicInteger();
@@ -64,10 +65,17 @@ public class CallTranscriptService {
     private final Queue<Long> asked = new ConcurrentLinkedQueue<>();
     private volatile Instant pausedUntil = Instant.EPOCH;
 
-    public CallTranscriptService(DatabaseClient db, GroqClient groq, OwnCallTextClient own, ReactiveTransactionManager transactions) {
+    public CallTranscriptService(
+        DatabaseClient db,
+        GroqClient groq,
+        OwnCallTextClient own,
+        PrivateFileLinks fileLinks,
+        ReactiveTransactionManager transactions
+    ) {
         this.db = db;
         this.groq = groq;
         this.own = own;
+        this.fileLinks = fileLinks;
         this.transaction = TransactionalOperator.create(transactions);
     }
 
@@ -250,7 +258,7 @@ public class CallTranscriptService {
             .map(row ->
                 new Waiting(
                     row.get("call_log_id", Long.class),
-                    row.get("recording_url", String.class),
+                    fileLinks.toOpen(row.get("recording_url", String.class)),
                     row.get("spoken", String.class),
                     row.get("tries", Integer.class),
                     Boolean.TRUE.equals(row.get("fits_groq", Boolean.class))

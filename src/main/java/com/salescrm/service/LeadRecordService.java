@@ -20,9 +20,11 @@ public class LeadRecordService {
     public record Email(Long id, String from, String to, String subject, String body, Instant sentAt) {}
 
     private final DatabaseClient db;
+    private final PrivateFileLinks fileLinks;
 
-    public LeadRecordService(DatabaseClient db) {
+    public LeadRecordService(DatabaseClient db, PrivateFileLinks fileLinks) {
         this.db = db;
+        this.fileLinks = fileLinks;
     }
 
     /** Newest first. */
@@ -37,7 +39,7 @@ public class LeadRecordService {
                     row.get("id", Long.class),
                     row.get("name", String.class),
                     row.get("doc_type", String.class),
-                    row.get("url", String.class),
+                    fileLinks.toOpen(row.get("url", String.class)),
                     row.get("uploaded_at", Instant.class),
                     row.get("size", Long.class)
                 )
@@ -58,7 +60,7 @@ public class LeadRecordService {
                     .bind("lead", leadId)
                     .bind("name", or(d.name(), "Document"))
                     .bind("type", or(d.docType(), "Document"))
-                    .bind("url", d.url())
+                    .bind("url", fileLinks.toSave(d.url()))
                     .bind("at", d.uploadedAt() == null ? Instant.now() : d.uploadedAt());
                 return (d.size() == null ? sql.bindNull("size", Long.class) : sql.bind("size", d.size())).then();
             })

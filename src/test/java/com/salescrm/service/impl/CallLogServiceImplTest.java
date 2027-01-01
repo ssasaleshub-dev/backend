@@ -15,6 +15,7 @@ import com.salescrm.repository.LeadRepository;
 import com.salescrm.repository.UserRepository;
 import com.salescrm.service.FileStorageService;
 import com.salescrm.service.LeadActivityService;
+import com.salescrm.service.PrivateFileLinksTest;
 import com.salescrm.service.dto.CallLogDTO;
 import com.salescrm.service.dto.CallLogSyncRequest;
 import com.salescrm.service.CallLogService.FoundRecording;
@@ -56,7 +57,8 @@ class CallLogServiceImplTest {
             userRepository,
             fileStorageService,
             leadActivityService,
-            new PhoneNormalizer()
+            new PhoneNormalizer(),
+            PrivateFileLinksTest.example()
         );
     }
 

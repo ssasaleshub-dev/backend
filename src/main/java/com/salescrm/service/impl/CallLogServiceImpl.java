@@ -11,6 +11,7 @@ import com.salescrm.service.CallLogService;
 import com.salescrm.service.CallRecordingDownloadService;
 import com.salescrm.service.FileStorageService;
 import com.salescrm.service.LeadActivityService;
+import com.salescrm.service.PrivateFileLinks;
 import com.salescrm.service.dto.CallLogDTO;
 import com.salescrm.service.dto.CallLogSyncRequest;
 import com.salescrm.service.dto.LeadActivityDTO;
@@ -60,6 +61,7 @@ public class CallLogServiceImpl implements CallLogService {
     private final FileStorageService fileStorageService;
     private final LeadActivityService leadActivityService;
     private final PhoneNormalizer phoneNormalizer;
+    private final PrivateFileLinks fileLinks;
 
     public CallLogServiceImpl(
         CallLogRepository callLogRepository,
@@ -68,7 +70,8 @@ public class CallLogServiceImpl implements CallLogService {
         UserRepository userRepository,
         @Autowired(required = false) FileStorageService fileStorageService,
         @Autowired(required = false) LeadActivityService leadActivityService,
-        PhoneNormalizer phoneNormalizer
+        PhoneNormalizer phoneNormalizer,
+        PrivateFileLinks fileLinks
     ) {
         this.callLogRepository = callLogRepository;
         this.customerRepository = customerRepository;
@@ -77,6 +80,7 @@ public class CallLogServiceImpl implements CallLogService {
         this.fileStorageService = fileStorageService;
         this.leadActivityService = leadActivityService;
         this.phoneNormalizer = phoneNormalizer;
+        this.fileLinks = fileLinks;
     }
 
     @Override
@@ -123,7 +127,7 @@ public class CallLogServiceImpl implements CallLogService {
             entity.setAgentLogin(agentLogin);
             entity.setAgentName(agentName);
             entity.setDeviceCallId(deviceCallId);
-            entity.setRecordingUrl(request.getRecordingUrl());
+            entity.setRecordingUrl(fileLinks.toSave(request.getRecordingUrl()));
             entity.setRecordingKey(request.getRecordingKey());
             entity.setRecordingFileName(request.getRecordingFileName());
             entity.setRecordingSize(request.getRecordingSize());
@@ -507,7 +511,7 @@ public class CallLogServiceImpl implements CallLogService {
         dto.setDurationSeconds(entity.getDurationSeconds());
         dto.setStartedAt(entity.getStartedAt());
         dto.setEndedAt(entity.getEndedAt());
-        dto.setRecordingUrl(entity.getRecordingUrl());
+        dto.setRecordingUrl(fileLinks.toOpen(entity.getRecordingUrl()));
         dto.setRecordingKey(entity.getRecordingKey());
         dto.setRecordingFileName(entity.getRecordingFileName());
         dto.setRecordingSize(entity.getRecordingSize());
